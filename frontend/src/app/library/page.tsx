@@ -1,13 +1,14 @@
 'use client';
 
-import { Heart, Library as LibraryIcon, ListMusic, Plus, Trash2 } from 'lucide-react';
+import { DownloadCloud, Heart, Library as LibraryIcon, ListMusic, Plus, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { SongRow } from '@/components/SongRow';
 import { api } from '@/lib/api';
-import { upgradeThumbnail } from '@/lib/types';
+import { upgradeThumbnail, type SongItem } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
+import { useOfflineStore } from '@/store/useOfflineStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 
 export default function LibraryPage() {
@@ -20,12 +21,27 @@ export default function LibraryPage() {
   const createPlaylist = useLibraryStore((s) => s.createPlaylist);
   const refreshAll = useLibraryStore((s) => s.refreshAll);
 
+  const offlineTracks = useOfflineStore((s) => s.tracks);
+  const offlineBytes = useOfflineStore((s) => s.totalBytes);
+
   const playTrack = usePlayerStore((s) => s.playTrack);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
 
-  const [tab, setTab] = useState<'liked' | 'playlists' | 'saved'>('liked');
+  const [tab, setTab] = useState<'liked' | 'playlists' | 'saved' | 'offline'>(
+    user ? 'liked' : 'offline',
+  );
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
+
+  const offlineSongItems: SongItem[] = offlineTracks.map((t) => ({
+    type: 'song',
+    id: t.videoId,
+    title: t.title,
+    artists: [{ name: t.artist, id: null }],
+    duration: t.durationMs > 0 ? Math.round(t.durationMs / 1000) : null,
+    thumbnail: t.thumbnail,
+    explicit: false,
+  }));
 
   const handleCreatePlaylist = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,25 +51,6 @@ export default function LibraryPage() {
     setNewName('');
     setCreating(false);
   };
-
-  if (!user) {
-    return (
-      <div className="mx-auto flex max-w-lg flex-col items-center justify-center rounded-3xl border border-white/12 bg-white/[0.04] p-10 text-center backdrop-blur-2xl my-12">
-        <LibraryIcon size={36} className="mb-4 text-white/50" />
-        <h1 className="text-xl font-bold text-white">Sign in to sync your Library</h1>
-        <p className="mt-2 text-sm text-white/60">
-          Your Liked Songs, custom playlists, Speed Dial pins, and Taste Mixes are saved safely in Supabase.
-        </p>
-        <button
-          type="button"
-          onClick={() => setAuthModalOpen(true)}
-          className="mt-6 rounded-full bg-white px-6 py-2.5 text-xs font-semibold text-black hover:bg-white/90"
-        >
-          Sign In / Create Account
-        </button>
-      </div>
-    );
-  }
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 pb-12">
@@ -65,11 +62,16 @@ export default function LibraryPage() {
           <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">Your Library</h1>
         </div>
 
-        <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.05] p-1">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.05] p-1">
           {[
             { id: 'liked' as const, label: `Liked (${likedSongs.length})`, icon: Heart },
             { id: 'playlists' as const, label: `Playlists (${playlists.length})`, icon: ListMusic },
             { id: 'saved' as const, label: `Saved (${librarySongs.length})`, icon: LibraryIcon },
+            {
+              id: 'offline' as const,
+              label: `Offline (${offlineSongItems.length})`,
+              icon: DownloadCloud,
+            },
           ].map((t) => {
             const Icon = t.icon;
             return (
@@ -89,7 +91,22 @@ export default function LibraryPage() {
         </div>
       </div>
 
-      {tab === 'liked' && (
+      {!user && tab !== 'offline' ? (
+        <div className="mx-auto flex max-w-lg flex-col items-center justify-center rounded-3xl border border-white/12 bg-white/[0.04] p-10 text-center backdrop-blur-2xl my-8">
+          <LibraryIcon size={36} className="mb-4 text-white/50" />
+          <h2 className="text-xl font-bold text-white">Sign in to sync your Library</h2>
+          <p className="mt-2 text-sm text-white/60">
+            Liked Songs, custom playlists, and Speed Dial pins sync via Supabase. Offline Downloads work without signing in!
+          </p>
+          <button
+            type="button"
+            onClick={() => setAuthModalOpen(true)}
+            className="mt-6 rounded-full bg-white px-6 py-2.5 text-xs font-semibold text-black hover:bg-white/90"
+          >
+            Sign In / Create Account
+          </button>
+        </div>
+      ) : tab === 'liked' ? (
         <section className="space-y-4">
           {likedSongs.length === 0 ? (
             <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-12 text-center text-sm text-white/50">
@@ -113,9 +130,7 @@ export default function LibraryPage() {
             </>
           )}
         </section>
-      )}
-
-      {tab === 'playlists' && (
+      ) : tab === 'playlists' ? (
         <section className="space-y-6">
           <form
             onSubmit={handleCreatePlaylist}
@@ -184,9 +199,7 @@ export default function LibraryPage() {
             </div>
           )}
         </section>
-      )}
-
-      {tab === 'saved' && (
+      ) : tab === 'saved' ? (
         <section className="space-y-2 rounded-3xl border border-white/10 bg-white/[0.03] p-3 backdrop-blur-xl">
           {librarySongs.length === 0 ? (
             <div className="p-10 text-center text-sm text-white/50">No saved tracks yet.</div>
@@ -195,6 +208,35 @@ export default function LibraryPage() {
               <SongRow key={song.id} song={song} index={idx} queue={librarySongs} />
             ))
           )}
+        </section>
+      ) : (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-white/55">
+              Stored locally in IndexedDB ({(offlineBytes / (1024 * 1024)).toFixed(1)} MB) — plays instantaneously without internet.
+            </p>
+            {offlineSongItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void playTrack(offlineSongItems[0], offlineSongItems, 0)}
+                className="rounded-full px-5 py-2 text-xs font-semibold text-black shadow-lg"
+                style={{ backgroundColor: accentColor }}
+              >
+                Play All Offline
+              </button>
+            )}
+          </div>
+          <div className="space-y-1.5 rounded-3xl border border-white/10 bg-white/[0.03] p-3 backdrop-blur-xl">
+            {offlineSongItems.length === 0 ? (
+              <div className="p-10 text-center text-sm text-white/50">
+                Click the Download icon on any song to save it for offline playback.
+              </div>
+            ) : (
+              offlineSongItems.map((song, idx) => (
+                <SongRow key={song.id} song={song} index={idx} queue={offlineSongItems} />
+              ))
+            )}
+          </div>
         </section>
       )}
     </div>

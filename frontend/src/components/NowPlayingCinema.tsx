@@ -21,6 +21,7 @@ import { useLibraryStore } from '@/store/useLibraryStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { HeartBurstButton } from './HeartBurstButton';
 import { MoodPill } from './MoodPill';
+import { OfflineDownloadButton } from './OfflineDownloadButton';
 import { OneUiWaveSlider } from './OneUiWaveSlider';
 
 export function NowPlayingCinema() {
@@ -155,12 +156,15 @@ export function NowPlayingCinema() {
                     {formatArtists(currentTrack.artists)}
                   </p>
                 </div>
-                <HeartBurstButton
-                  liked={isLiked}
-                  accentColor={accentColor}
-                  size={22}
-                  onClick={() => void toggleLike(currentTrack)}
-                />
+                <div className="flex items-center gap-1">
+                  <OfflineDownloadButton song={currentTrack} size={19} />
+                  <HeartBurstButton
+                    liked={isLiked}
+                    accentColor={accentColor}
+                    size={22}
+                    onClick={() => void toggleLike(currentTrack)}
+                  />
+                </div>
               </div>
 
               <div className="mt-6 w-full">

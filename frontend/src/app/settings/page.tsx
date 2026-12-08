@@ -1,13 +1,29 @@
 'use client';
 
-import { Settings as SettingsIcon } from 'lucide-react';
+import {
+  Download,
+  ExternalLink,
+  HardDrive,
+  Mail,
+  Settings as SettingsIcon,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
+import {
+  APP_NAME,
+  APP_TAGLINE,
+  DEVELOPER_EMAIL,
+  DEVELOPER_GITHUB,
+  DEVELOPER_NAME,
+} from '@/config/brand';
 import { api } from '@/lib/api';
 import { MOOD_THEMES } from '@/lib/moodEngine';
 import type { AnimationIntensity, MoodType } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
+import { useOfflineStore } from '@/store/useOfflineStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
+import { usePwaStore } from '@/store/usePwaStore';
 
 export default function SettingsPage() {
   const user = useAuthStore((s) => s.user);
@@ -22,6 +38,14 @@ export default function SettingsPage() {
   const [lastFmInput, setLastFmInput] = useState(preferences.lastfm_username ?? '');
   const [backendMode, setBackendMode] = useState<'direct' | 'iframe' | 'unknown'>('unknown');
   const [savedNotice, setSavedNotice] = useState(false);
+
+  const installPrompt = usePwaStore((s) => s.installPrompt);
+  const isInstalled = usePwaStore((s) => s.isInstalled);
+  const promptInstall = usePwaStore((s) => s.promptInstall);
+
+  const offlineTracks = useOfflineStore((s) => s.tracks);
+  const offlineBytes = useOfflineStore((s) => s.totalBytes);
+  const clearCache = useOfflineStore((s) => s.clearCache);
 
   useEffect(() => {
     setLastFmInput(preferences.lastfm_username ?? '');
@@ -196,6 +220,103 @@ export default function SettingsPage() {
             Save Last.fm
           </button>
         </form>
+      </section>
+
+      {/* PWA App Install & Offline IndexedDB Cache */}
+      <section className="space-y-4 rounded-[1.75rem] border border-white/12 bg-white/[0.045] p-6 backdrop-blur-2xl">
+        <h2 className="text-base font-bold text-white">App & Offline Storage</h2>
+        <div className="divide-y divide-white/10">
+          <div className="flex items-center justify-between py-3">
+            <div>
+              <div className="text-sm font-medium text-white">Install Echo Web as Desktop / Mobile App</div>
+              <div className="text-xs text-white/50">
+                {isInstalled
+                  ? 'Running in standalone installed mode.'
+                  : installPrompt
+                    ? 'Ready to install with offline shell support.'
+                    : 'Use your browser menu ("Install app" / "Add to Home Screen") if prompted.'}
+              </div>
+            </div>
+            {installPrompt && !isInstalled && (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-4 py-2 text-xs font-semibold text-black hover:bg-emerald-300"
+              >
+                <Download size={14} />
+                <span>Install App</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between pt-3">
+            <div className="flex items-center gap-3">
+              <HardDrive size={18} className="text-white/55" />
+              <div>
+                <div className="text-sm font-medium text-white">
+                  Offline Downloads ({offlineTracks.length} tracks)
+                </div>
+                <div className="text-xs text-white/50">
+                  Using {(offlineBytes / (1024 * 1024)).toFixed(2)} MB in browser IndexedDB
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={offlineTracks.length === 0}
+              onClick={() => {
+                void clearCache();
+                flashSaved();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-red-400/30 bg-red-500/10 px-4 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 disabled:opacity-40"
+            >
+              <Trash2 size={13} />
+              <span>Clear Cache</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* About & Developer */}
+      <section className="space-y-3 rounded-[1.75rem] border border-white/12 bg-white/[0.045] p-6 backdrop-blur-2xl">
+        <h2 className="text-base font-bold text-white">About &amp; Developer</h2>
+        <div className="space-y-1">
+          <div className="text-sm font-semibold text-white">{APP_NAME}</div>
+          <p className="text-xs text-white/50">{APP_TAGLINE}</p>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+          <div className="text-xs text-white/75">
+            Crafted by <span className="font-semibold text-white">{DEVELOPER_NAME}</span>
+          </div>
+          {DEVELOPER_GITHUB || DEVELOPER_EMAIL ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {DEVELOPER_GITHUB && (
+                <a
+                  href={DEVELOPER_GITHUB}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs text-white/85 transition hover:bg-white/15"
+                >
+                  <ExternalLink size={12} />
+                  <span>GitHub</span>
+                </a>
+              )}
+              {DEVELOPER_EMAIL && (
+                <a
+                  href={`mailto:${DEVELOPER_EMAIL}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs text-white/85 transition hover:bg-white/15"
+                >
+                  <Mail size={12} />
+                  <span>Email</span>
+                </a>
+              )}
+            </div>
+          ) : (
+            <span className="text-[11px] italic text-white/40">
+              Contact details coming soon
+            </span>
+          )}
+        </div>
       </section>
     </div>
   );

@@ -483,6 +483,22 @@ CREATE INDEX IF NOT EXISTS idx_beta_feedback_user_created
 CREATE INDEX IF NOT EXISTS idx_beta_feedback_status_created
   ON public.beta_feedback (status, created_at DESC);
 
+-- 3.4 User session & activity telemetry (signups, logins, heartbeats)
+CREATE TABLE IF NOT EXISTS public.user_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL CHECK (event_type IN ('signup', 'login', 'heartbeat')),
+  device_info TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user_created
+  ON public.user_sessions (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_created_at
+  ON public.user_sessions (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_event_created
+  ON public.user_sessions (event_type, created_at DESC);
+
 
 -- ============================================================================
 -- 4. DATABASE VIEWS (replaces Room @DatabaseView)
@@ -572,7 +588,8 @@ DECLARE
     'speed_dial_items',
     'user_preferences',
     'user_integrations',
-    'beta_feedback'
+    'beta_feedback',
+    'user_sessions'
   ];
 BEGIN
   FOREACH user_table IN ARRAY user_tables LOOP

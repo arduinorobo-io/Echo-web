@@ -140,11 +140,10 @@ export default function HomePage() {
 
       {error && (
         <div className="rounded-3xl border border-amber-400/25 bg-amber-500/10 p-5 text-sm text-amber-200">
-          {error} — make sure the backend server is running at{' '}
-          <code className="rounded bg-black/30 px-1.5 py-0.5 text-xs">
-            {process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}
-          </code>
-          .
+          {error} — make sure the backend server configured in{' '}
+          <code className="rounded bg-black/30 px-1.5 py-0.5 text-xs">NEXT_PUBLIC_API_URL</code>{' '}
+          {process.env.NEXT_PUBLIC_API_URL ? `(${process.env.NEXT_PUBLIC_API_URL}) ` : ''}
+          is running.
         </div>
       )}
 

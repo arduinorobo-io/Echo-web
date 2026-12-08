@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  Download,
   ListMusic,
   Maximize2,
   Mic2,
@@ -16,12 +15,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import Link from 'next/link';
-import { api } from '@/lib/api';
 import { formatDuration, upgradeThumbnail } from '@/lib/types';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { HeartBurstButton } from './HeartBurstButton';
 import { MoodPill } from './MoodPill';
+import { OfflineDownloadButton } from './OfflineDownloadButton';
 import { OneUiWaveSlider } from './OneUiWaveSlider';
 import { ActiveWaveBars } from './SongRow';
 
@@ -35,7 +34,6 @@ export function PlayerBar() {
   const muted = usePlayerStore((s) => s.muted);
   const shuffle = usePlayerStore((s) => s.shuffle);
   const repeatMode = usePlayerStore((s) => s.repeatMode);
-  const streamMode = usePlayerStore((s) => s.streamMode);
   const rightDrawerTab = usePlayerStore((s) => s.rightDrawerTab);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
 
@@ -253,14 +251,10 @@ export function PlayerBar() {
             />
           </div>
 
-          {currentTrack && streamMode === 'direct' && (
-            <a
-              href={api.downloadUrl(currentTrack.id)}
-              title="Download audio"
-              className="hidden rounded-full p-2 text-white/55 transition hover:bg-white/10 hover:text-white sm:inline-flex"
-            >
-              <Download size={15} />
-            </a>
+          {currentTrack && (
+            <div className="hidden sm:inline-flex">
+              <OfflineDownloadButton song={currentTrack} size={15} />
+            </div>
           )}
 
           <button

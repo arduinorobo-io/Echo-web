@@ -1,6 +1,7 @@
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { config } from './config.js';
+import { registerAdminRoutes } from './routes/adminRoutes.js';
 import { registerFeedbackRoutes } from './routes/feedbackRoutes.js';
 import { registerLibraryRoutes } from './routes/libraryRoutes.js';
 import { registerMediaMetaRoutes } from './routes/mediaMetaRoutes.js';
@@ -14,8 +15,13 @@ async function buildServer() {
     trustProxy: true,
   });
 
+  const allowedOrigins = config.frontendUrl
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   await app.register(cors, {
-    origin: config.frontendUrl,
+    origin: allowedOrigins.length <= 1 ? (allowedOrigins[0] ?? '*') : allowedOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
@@ -33,6 +39,7 @@ async function buildServer() {
   await registerRecommendationRoutes(app);
   await registerLibraryRoutes(app);
   await registerFeedbackRoutes(app);
+  await registerAdminRoutes(app);
 
   return app;
 }

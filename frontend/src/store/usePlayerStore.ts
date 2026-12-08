@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { api } from '@/lib/api';
+import { getOfflineTrack } from '@/lib/offlineStorage';
 import {
   classifyTrackMood,
   extractAdaptivePalette,
@@ -196,24 +197,41 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       detectedMood: initialMood,
     });
 
-    // Determine backend stream mode cleanly
-    api
-      .resolveStream(song.id)
-      .then((res) => {
-        if (get().currentTrack?.id !== song.id) return;
-        set({
-          streamMode: res.mode,
-          streamUrl: res.mode === 'direct' ? api.streamUrl(song.id) : null,
-          duration:
-            res.metadata?.durationSeconds && res.metadata.durationSeconds > 0
-              ? res.metadata.durationSeconds
-              : get().duration,
-        });
-      })
-      .catch(() => {
-        if (get().currentTrack?.id !== song.id) return;
-        set({ streamMode: 'direct', streamUrl: api.streamUrl(song.id) });
+    // Check IndexedDB offline cache before streaming over network
+    const offlineCached = await getOfflineTrack(song.id).catch(() => null);
+    if (get().currentTrack?.id !== song.id) return;
+
+    if (offlineCached) {
+      const objectUrl = URL.createObjectURL(offlineCached.blob);
+      set({
+        streamMode: 'direct',
+        streamUrl: objectUrl,
+        isLoading: false,
+        duration:
+          offlineCached.durationMs > 0
+            ? Math.round(offlineCached.durationMs / 1000)
+            : get().duration,
       });
+    } else {
+      // Determine backend stream mode cleanly
+      api
+        .resolveStream(song.id)
+        .then((res) => {
+          if (get().currentTrack?.id !== song.id) return;
+          set({
+            streamMode: res.mode,
+            streamUrl: res.mode === 'direct' ? api.streamUrl(song.id) : null,
+            duration:
+              res.metadata?.durationSeconds && res.metadata.durationSeconds > 0
+                ? res.metadata.durationSeconds
+                : get().duration,
+          });
+        })
+        .catch(() => {
+          if (get().currentTrack?.id !== song.id) return;
+          set({ streamMode: 'direct', streamUrl: api.streamUrl(song.id) });
+        });
+    }
 
     // Extract dynamic Cover Art Palette for Adaptive mode
     if (artUrl) {

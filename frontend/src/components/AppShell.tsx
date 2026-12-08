@@ -5,6 +5,7 @@ import {
   BarChart3,
   Compass,
   Disc3,
+  Download,
   Flame,
   Home,
   Library,
@@ -21,11 +22,21 @@ import {
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
+import {
+  APP_NAME,
+  DEVELOPER_EMAIL,
+  DEVELOPER_GITHUB,
+  DEVELOPER_NAME,
+} from '@/config/brand';
+import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
+import { useOfflineStore } from '@/store/useOfflineStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
+import { usePwaStore } from '@/store/usePwaStore';
 import { AmbientMoodCanvas } from './AmbientMoodCanvas';
 import { AudioEngine } from './AudioEngine';
+import { BrandLogo } from './BrandLogo';
 import { AuthModal, CommandPaletteModal, FeedbackModal } from './Modals';
 import { MoodPill } from './MoodPill';
 import { NowPlayingCinema } from './NowPlayingCinema';
@@ -48,6 +59,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const initAuth = useAuthStore((s) => s.initAuth);
   const user = useAuthStore((s) => s.user);
+  const isAdmin = useAuthStore((s) => s.isAdmin);
   const signOut = useAuthStore((s) => s.signOut);
   const setAuthModalOpen = useAuthStore((s) => s.setAuthModalOpen);
   const setFeedbackModalOpen = useAuthStore((s) => s.setFeedbackModalOpen);
@@ -56,17 +68,38 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const refreshLibrary = useLibraryStore((s) => s.refreshAll);
   const clearLocalState = useLibraryStore((s) => s.clearLocalState);
 
+  const initPwa = usePwaStore((s) => s.initPwa);
+  const installPrompt = usePwaStore((s) => s.installPrompt);
+  const isInstalled = usePwaStore((s) => s.isInstalled);
+  const promptInstall = usePwaStore((s) => s.promptInstall);
+
+  const refreshOffline = useOfflineStore((s) => s.refreshOffline);
+
   const sidebarCollapsed = usePlayerStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = usePlayerStore((s) => s.setSidebarCollapsed);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
 
   useEffect(() => {
-    return initAuth();
-  }, [initAuth]);
+    const unsubAuth = initAuth();
+    const unsubPwa = initPwa();
+    void refreshOffline();
+    return () => {
+      unsubAuth();
+      unsubPwa();
+    };
+  }, [initAuth, initPwa, refreshOffline]);
 
   useEffect(() => {
     if (user) {
       void refreshLibrary();
+      // Periodic 3-minute heartbeat for live admin analytics
+      const sendHeartbeat = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void api.telemetrySession('heartbeat').catch(() => {});
+      };
+      sendHeartbeat();
+      const timer = window.setInterval(sendHeartbeat, 3 * 60_000);
+      return () => window.clearInterval(timer);
     } else {
       clearLocalState();
     }
@@ -86,15 +119,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         >
           <div className="mb-6 flex items-center justify-between px-2">
             <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
-              <span
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl text-sm font-bold text-black shadow-lg"
-                style={{ backgroundColor: accentColor }}
-              >
-                E
-              </span>
+              <BrandLogo size={32} accentColor={accentColor} />
               {!sidebarCollapsed && (
                 <span className="truncate text-base font-bold tracking-tight text-white">
-                  Echo
+                  {APP_NAME}
                 </span>
               )}
             </Link>
@@ -147,18 +175,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Bottom Sidebar Actions */}
           <div className="mt-3 space-y-1 border-t border-white/10 pt-3">
-            {user && (
+            {installPrompt && !isInstalled && (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                title="Install App"
+                className="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/15"
+              >
+                <Download size={16} className="shrink-0" />
+                {!sidebarCollapsed && <span>Install App</span>}
+              </button>
+            )}
+
+            {isAdmin && (
               <Link
-                href="/admin/feedback"
-                title="Admin Feedback Console"
+                href="/admin"
+                title="Owner Admin"
                 className={`flex items-center gap-3 rounded-2xl px-3 py-2 text-xs font-medium transition ${
-                  pathname === '/admin/feedback'
-                    ? 'bg-white/10 text-white'
-                    : 'text-white/45 hover:bg-white/[0.05] hover:text-white/80'
+                  pathname.startsWith('/admin')
+                    ? 'bg-white/12 text-white'
+                    : 'text-white/55 hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
-                <ShieldCheck size={16} className="shrink-0" />
-                {!sidebarCollapsed && <span>Admin Inbox</span>}
+                <ShieldCheck size={16} className="shrink-0" style={{ color: accentColor }} />
+                {!sidebarCollapsed && <span>Owner Admin</span>}
               </Link>
             )}
 
@@ -171,6 +211,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <MessageSquarePlus size={16} className="shrink-0" style={{ color: accentColor }} />
               {!sidebarCollapsed && <span>Give Feedback</span>}
             </button>
+
+            {!sidebarCollapsed && (
+              <div className="px-3 pt-2 text-[11px] text-white/35">
+                <div className="truncate">Built by {DEVELOPER_NAME}</div>
+                {(DEVELOPER_GITHUB || DEVELOPER_EMAIL) && (
+                  <div className="mt-0.5 flex items-center gap-2 text-[10px] text-white/45">
+                    {DEVELOPER_GITHUB && (
+                      <a
+                        href={DEVELOPER_GITHUB}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:text-white hover:underline"
+                      >
+                        GitHub
+                      </a>
+                    )}
+                    {DEVELOPER_EMAIL && (
+                      <a
+                        href={`mailto:${DEVELOPER_EMAIL}`}
+                        className="hover:text-white hover:underline"
+                      >
+                        Email
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </motion.aside>
 

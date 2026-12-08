@@ -7,6 +7,7 @@ import { formatArtists, formatDuration, upgradeThumbnail, type SongItem } from '
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { HeartBurstButton } from './HeartBurstButton';
+import { OfflineDownloadButton } from './OfflineDownloadButton';
 
 interface SongRowProps {
   song: SongItem;
@@ -167,6 +168,9 @@ export function SongRow({ song, index, queue, showIndex = true }: SongRowProps) 
             void toggleLike(song);
           }}
         />
+        <span className="opacity-0 transition group-hover:opacity-100">
+          <OfflineDownloadButton song={song} size={14} />
+        </span>
         <button
           type="button"
           onClick={() => addToQueue(song)}

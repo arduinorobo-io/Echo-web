@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { getOfflineTrack } from '@/lib/offlineStorage';
 import { formatArtists, upgradeThumbnail } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
@@ -113,21 +114,45 @@ export function AudioEngine() {
     return () => registerSeekHandler(null);
   }, []);
 
-  // Load direct audio source when streamUrl changes
+  // Load direct audio source when streamUrl changes (prefers IndexedDB offline blob if cached)
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || streamMode !== 'direct' || !streamUrl) return;
 
-    audio.src = streamUrl;
-    audio.load();
-    lastSponsorSkipRef.current = -1;
+    let cancelled = false;
+    let createdObjectUrl: string | null = streamUrl.startsWith('blob:') ? streamUrl : null;
 
-    if (isPlaying) {
-      audio.play().catch(() => {
-        setPlaying(false);
-      });
-    }
-  }, [streamUrl, streamMode]); // eslint-disable-line react-hooks/exhaustive-deps
+    const startPlayback = async () => {
+      let srcToPlay = streamUrl;
+      if (!srcToPlay.startsWith('blob:') && currentTrack?.id) {
+        const offline = await getOfflineTrack(currentTrack.id).catch(() => null);
+        if (cancelled) return;
+        if (offline) {
+          createdObjectUrl = URL.createObjectURL(offline.blob);
+          srcToPlay = createdObjectUrl;
+        }
+      }
+
+      audio.src = srcToPlay;
+      audio.load();
+      lastSponsorSkipRef.current = -1;
+
+      if (usePlayerStore.getState().isPlaying) {
+        audio.play().catch(() => {
+          setPlaying(false);
+        });
+      }
+    };
+
+    void startPlayback();
+
+    return () => {
+      cancelled = true;
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
+      }
+    };
+  }, [streamUrl, streamMode, currentTrack?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Connect AudioContext + AnalyserNode lazily on first play gesture
   const ensureAudioAnalyser = () => {

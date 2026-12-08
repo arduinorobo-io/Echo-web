@@ -1,5 +1,9 @@
 import { getAccessToken } from './supabaseClient';
 import type {
+  AdminActivityEvent,
+  AdminOverview,
+  AdminUserDetail,
+  AdminUserSummary,
   AlbumPage,
   ArtistPage,
   BetaFeedbackRow,
@@ -20,8 +24,7 @@ import type {
   UserPreferences,
 } from './types';
 
-export const API_BASE_URL =
-  (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/+$/, '');
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
 
 const SPOTIFY_COOKIE_STORAGE_KEY = 'echo_spotify_sp_dc';
 
@@ -570,5 +573,54 @@ export const api = {
         body: JSON.stringify({ status }),
       },
     );
+  },
+
+  // ── Session Telemetry & Owner Admin Control Center ──────────────────────────
+
+  authMe() {
+    return requestJson<{
+      authenticated: boolean;
+      userId: string | null;
+      email: string | null;
+      isAdmin: boolean;
+    }>('/api/auth/me');
+  },
+
+  telemetrySession(eventType: 'signup' | 'login' | 'heartbeat', deviceInfo?: string | null) {
+    return requestJson<{ ok: boolean }>('/api/telemetry/session', {
+      method: 'POST',
+      body: JSON.stringify({
+        event_type: eventType,
+        device_info:
+          deviceInfo ??
+          (typeof navigator !== 'undefined' ? navigator.userAgent : null),
+      }),
+    });
+  },
+
+  adminOverview() {
+    return requestJson<AdminOverview>('/api/admin/overview');
+  },
+
+  adminUsers() {
+    return requestJson<{ users: AdminUserSummary[] }>('/api/admin/users');
+  },
+
+  adminUserDetail(userId: string) {
+    return requestJson<AdminUserDetail>(`/api/admin/users/${encodeURIComponent(userId)}`);
+  },
+
+  adminUserControl(userId: string, action: 'suspend' | 'unsuspend' | 'signout') {
+    return requestJson<{ ok: boolean; action: string; banned_until?: string | null }>(
+      `/api/admin/users/${encodeURIComponent(userId)}/control`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      },
+    );
+  },
+
+  adminActivity() {
+    return requestJson<{ activity: AdminActivityEvent[] }>('/api/admin/activity');
   },
 };

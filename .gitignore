@@ -5,3 +5,13 @@ node_modules/
 dist/
 echo-ref/
 *.log
+
+# Secrets & local-only folders
+.env
+.env.*
+*.env
+node_modules/
+dist/
+.next/
+echo-ref/
+ui-ref/

@@ -7,7 +7,6 @@ import {
   Heart,
   Home,
   Library,
-  LogIn,
   MessageSquarePlus,
   Search,
   Sparkles,
@@ -24,6 +23,8 @@ import { formatArtists, upgradeThumbnail, type MoodType, type SongItem } from '@
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
+import { APP_NAME } from '@/config/brand';
+import { BrandLogo } from './BrandLogo';
 
 const NAV_COMMANDS = [
   { href: '/', label: 'Go to Home', icon: Home },
@@ -277,13 +278,11 @@ export function AuthModal() {
             className="w-full max-w-md rounded-3xl border border-white/15 bg-[#121218]/95 p-6 shadow-2xl backdrop-blur-2xl"
           >
             <div className="mb-5 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-white/10">
-                  <LogIn size={17} className="text-white" />
-                </div>
+              <div className="flex items-center gap-3">
+                <BrandLogo size={38} />
                 <div>
                   <h3 className="text-base font-semibold text-white">
-                    {mode === 'signin' ? 'Sign in to Echo' : 'Create Echo Account'}
+                    {mode === 'signin' ? `Sign in to ${APP_NAME}` : `Create ${APP_NAME} Account`}
                   </h3>
                   <p className="text-xs text-white/50">
                     Sync playlists, liked songs, stats & Spotify session

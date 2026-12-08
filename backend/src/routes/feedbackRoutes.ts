@@ -1,31 +1,6 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { config } from '../config.js';
-import { getAuthUser, getAuthUserId, getSupabase } from '../db/supabase.js';
-
-async function requireAdmin(request: FastifyRequest): Promise<
-  | { ok: true; userId: string; email: string }
-  | { ok: false; status: 401 | 403; error: string }
-> {
-  const user = await getAuthUser(request.headers.authorization);
-  if (!user) {
-    return { ok: false, status: 401, error: 'Authentication required' };
-  }
-
-  const configuredAdmin = config.adminEmail.trim().toLowerCase();
-  if (!configuredAdmin) {
-    return {
-      ok: false,
-      status: 403,
-      error: 'ADMIN_EMAIL is not configured on the backend',
-    };
-  }
-
-  if (!user.email || user.email.trim().toLowerCase() !== configuredAdmin) {
-    return { ok: false, status: 403, error: 'Forbidden: admin access required' };
-  }
-
-  return { ok: true, userId: user.id, email: user.email };
-}
+import type { FastifyInstance } from 'fastify';
+import { getAuthUserId, getSupabase } from '../db/supabase.js';
+import { requireAdmin } from '../middleware/requireAdmin.js';
 
 export async function registerFeedbackRoutes(app: FastifyInstance): Promise<void> {
   app.post<{

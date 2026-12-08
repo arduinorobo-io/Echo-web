@@ -297,6 +297,86 @@ export interface BetaFeedbackRow {
   created_at: string;
 }
 
+export interface AdminOverview {
+  totalUsers: number;
+  newSignups24h: number;
+  newSignups7d: number;
+  signInsToday: number;
+  onlineNow: number;
+  totalPlays: number;
+  totalListenHours: number;
+  spotifyConnectedCount: number;
+  openFeedbackCount: number;
+  topSongs: Array<{
+    track_key: string;
+    title: string;
+    artist: string;
+    video_id: string | null;
+    artwork_url: string | null;
+    play_count: number;
+    total_play_time_ms: number;
+  }>;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  created_at: string;
+  last_sign_in_at: string | null;
+  last_active_at: string;
+  is_online: boolean;
+  total_plays: number;
+  total_listen_ms: number;
+  liked_count: number;
+  playlist_count: number;
+  spotify_connected: boolean;
+  last_device: string | null;
+  banned_until: string | null;
+  is_self: boolean;
+}
+
+export interface AdminUserDetail {
+  user: {
+    id: string;
+    email: string | null;
+    created_at: string;
+    last_sign_in_at: string | null;
+    banned_until: string | null;
+  };
+  sessions: Array<{
+    id: string;
+    event_type: string;
+    device_info: string | null;
+    created_at: string;
+  }>;
+  recentTracks: Array<{
+    id: number;
+    song_id: string;
+    played_at: string;
+    play_time: number;
+    title: string;
+    thumbnail_url: string | null;
+  }>;
+  playlists: Array<{
+    id: string;
+    name: string;
+    created_at: string | null;
+    last_update_time: string | null;
+    is_local: boolean;
+  }>;
+  feedback: BetaFeedbackRow[];
+}
+
+export interface AdminActivityEvent {
+  id: string;
+  type: 'signup' | 'login' | 'play';
+  user_id: string;
+  email: string;
+  detail: string;
+  device_info: string | null;
+  timestamp: string;
+}
+
 export type MoodType =
   | 'romantic'
   | 'sad'
