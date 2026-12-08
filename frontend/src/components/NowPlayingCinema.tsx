@@ -1,0 +1,310 @@
+'use client';
+
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  ChevronDown,
+  ListMusic,
+  Mic2,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
+import { formatArtists, formatDuration, upgradeThumbnail } from '@/lib/types';
+import { useLibraryStore } from '@/store/useLibraryStore';
+import { usePlayerStore } from '@/store/usePlayerStore';
+import { HeartBurstButton } from './HeartBurstButton';
+import { MoodPill } from './MoodPill';
+import { OneUiWaveSlider } from './OneUiWaveSlider';
+
+export function NowPlayingCinema() {
+  const isFullscreen = usePlayerStore((s) => s.isFullscreen);
+  const setFullscreen = usePlayerStore((s) => s.setFullscreen);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const isLoading = usePlayerStore((s) => s.isLoading);
+  const duration = usePlayerStore((s) => s.duration);
+  const currentTime = usePlayerStore((s) => s.currentTime);
+  const volume = usePlayerStore((s) => s.volume);
+  const muted = usePlayerStore((s) => s.muted);
+  const shuffle = usePlayerStore((s) => s.shuffle);
+  const repeatMode = usePlayerStore((s) => s.repeatMode);
+  const lyrics = usePlayerStore((s) => s.lyrics);
+  const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
+  const accentColor = usePlayerStore((s) => s.getAccentColor());
+
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const nextTrack = usePlayerStore((s) => s.nextTrack);
+  const prevTrack = usePlayerStore((s) => s.prevTrack);
+  const seekTo = usePlayerStore((s) => s.seekTo);
+  const setVolume = usePlayerStore((s) => s.setVolume);
+  const toggleMute = usePlayerStore((s) => s.toggleMute);
+  const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
+  const cycleRepeat = usePlayerStore((s) => s.cycleRepeat);
+  const setRightDrawerTab = usePlayerStore((s) => s.setRightDrawerTab);
+
+  const likedIds = useLibraryStore((s) => s.likedIds);
+  const toggleLike = useLibraryStore((s) => s.toggleLike);
+
+  const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+
+  const activeLyricIndex = useMemo(() => {
+    if (!lyrics?.synced || lyrics.lines.length === 0) return -1;
+    const nowMs = currentTime * 1000;
+    let active = -1;
+    for (let i = 0; i < lyrics.lines.length; i += 1) {
+      if (lyrics.lines[i].timeMs <= nowMs + 160) {
+        active = i;
+      } else {
+        break;
+      }
+    }
+    return active;
+  }, [lyrics, currentTime]);
+
+  useEffect(() => {
+    if (isFullscreen && activeLyricRef.current) {
+      activeLyricRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeLyricIndex, isFullscreen]);
+
+  const isLiked = currentTrack ? likedIds.has(currentTrack.id) : false;
+
+  return (
+    <AnimatePresence>
+      {isFullscreen && currentTrack && (
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 24 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          className="fixed inset-0 z-40 flex flex-col bg-black/35 backdrop-blur-xl"
+        >
+          {/* Top Bar */}
+          <header className="flex items-center justify-between px-8 pt-6 pb-2">
+            <button
+              type="button"
+              onClick={() => setFullscreen(false)}
+              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-xs font-medium text-white/85 backdrop-blur-xl transition hover:bg-white/[0.12]"
+            >
+              <ChevronDown size={15} />
+              <span>Minimize Player</span>
+            </button>
+
+            <div className="flex items-center gap-3">
+              <MoodPill />
+              <button
+                type="button"
+                onClick={() => {
+                  setFullscreen(false);
+                  setRightDrawerTab('queue');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-medium text-white/80 backdrop-blur-xl transition hover:bg-white/[0.12]"
+              >
+                <ListMusic size={14} />
+                <span>Queue</span>
+              </button>
+            </div>
+          </header>
+
+          {/* Two-column Cinema Layout */}
+          <div className="mx-auto flex w-full max-w-6xl flex-1 items-center gap-12 overflow-hidden px-8 py-6">
+            {/* Left: Glowing Cover Art + Controls */}
+            <div className="flex w-full max-w-md shrink-0 flex-col items-center">
+              <motion.div
+                animate={
+                  isPlaying
+                    ? { scale: [1, 1.028, 1] }
+                    : { scale: 0.96 }
+                }
+                transition={
+                  isPlaying
+                    ? { duration: 4.5, repeat: Infinity, ease: 'easeInOut' }
+                    : { duration: 0.35 }
+                }
+                className="relative aspect-square w-80 overflow-hidden rounded-[2.25rem] border border-white/20 bg-white/10 shadow-2xl xl:w-[360px]"
+                style={{
+                  boxShadow: `0 28px 90px -15px ${accentColor}66, 0 0 40px ${accentColor}25`,
+                }}
+              >
+                {currentTrack.thumbnail ? (
+                  <img
+                    src={upgradeThumbnail(currentTrack.thumbnail, 800)}
+                    alt={currentTrack.title}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-5xl text-white/25">
+                    ♪
+                  </div>
+                )}
+              </motion.div>
+
+              <div className="mt-7 flex w-full items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h2 className="truncate text-2xl font-bold tracking-tight text-white">
+                    {currentTrack.title}
+                  </h2>
+                  <p className="mt-1 truncate text-sm text-white/65">
+                    {formatArtists(currentTrack.artists)}
+                  </p>
+                </div>
+                <HeartBurstButton
+                  liked={isLiked}
+                  accentColor={accentColor}
+                  size={22}
+                  onClick={() => void toggleLike(currentTrack)}
+                />
+              </div>
+
+              <div className="mt-6 w-full">
+                <OneUiWaveSlider
+                  value={currentTime}
+                  max={duration || currentTrack.duration || 1}
+                  isPlaying={isPlaying && !isLoading}
+                  accentColor={accentColor}
+                  height={34}
+                  onSeek={seekTo}
+                />
+                <div className="mt-1 flex justify-between text-xs tabular-nums text-white/50">
+                  <span>{formatDuration(currentTime)}</span>
+                  <span>{formatDuration(duration || currentTrack.duration)}</span>
+                </div>
+              </div>
+
+              {/* Transport */}
+              <div className="mt-4 flex w-full items-center justify-between">
+                <button
+                  type="button"
+                  onClick={toggleShuffle}
+                  className="rounded-full p-2.5 transition hover:bg-white/10"
+                  style={{ color: shuffle ? accentColor : 'rgba(255,255,255,0.6)' }}
+                >
+                  <Shuffle size={18} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void prevTrack()}
+                  className="rounded-full p-2.5 text-white/85 transition hover:bg-white/10"
+                >
+                  <SkipBack size={26} fill="currentColor" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  className="flex h-14 w-14 items-center justify-center rounded-full bg-white text-black shadow-2xl transition hover:scale-105 active:scale-95"
+                  style={{ boxShadow: `0 0 32px ${accentColor}66` }}
+                >
+                  {isPlaying ? (
+                    <Pause size={24} fill="currentColor" />
+                  ) : (
+                    <Play size={24} fill="currentColor" className="ml-0.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void nextTrack()}
+                  className="rounded-full p-2.5 text-white/85 transition hover:bg-white/10"
+                >
+                  <SkipForward size={26} fill="currentColor" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={cycleRepeat}
+                  className="rounded-full p-2.5 transition hover:bg-white/10"
+                  style={{ color: repeatMode !== 'off' ? accentColor : 'rgba(255,255,255,0.6)' }}
+                >
+                  {repeatMode === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
+                </button>
+              </div>
+
+              {/* Quiet volume bar */}
+              <div className="mt-5 flex w-48 items-center gap-2 text-white/55">
+                <button type="button" onClick={toggleMute} className="hover:text-white">
+                  {muted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={muted ? 0 : volume}
+                  onChange={(e) => setVolume(Number.parseFloat(e.target.value))}
+                  className="h-1 flex-1 cursor-pointer accent-white"
+                />
+              </div>
+            </div>
+
+            {/* Right: Giant Glowing Synced Karaoke Lyrics */}
+            <div className="hidden h-full flex-1 flex-col overflow-y-auto pr-4 lg:flex mask-gradient">
+              {lyricsLoading ? (
+                <div className="my-auto space-y-5">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="h-8 rounded-2xl bg-white/[0.06] animate-pulse"
+                      style={{ width: `${55 + ((i * 17) % 35)}%` }}
+                    />
+                  ))}
+                </div>
+              ) : lyrics?.synced && lyrics.lines.length > 0 ? (
+                <div className="my-auto space-y-5 py-[28vh]">
+                  {lyrics.lines.map((line, idx) => {
+                    const isActive = idx === activeLyricIndex;
+                    const isPast = idx < activeLyricIndex;
+                    return (
+                      <motion.button
+                        key={`${line.timeMs}-${idx}`}
+                        ref={isActive ? activeLyricRef : undefined}
+                        type="button"
+                        onClick={() => seekTo(line.timeMs / 1000)}
+                        animate={{
+                          scale: isActive ? 1.03 : 1,
+                          opacity: isActive ? 1 : isPast ? 0.32 : 0.56,
+                        }}
+                        transition={{ duration: 0.28 }}
+                        className="block w-full origin-left text-left text-2xl font-bold leading-snug tracking-tight transition hover:opacity-100 xl:text-3xl"
+                        style={
+                          isActive
+                            ? {
+                                color: '#FFFFFF',
+                                textShadow: `0 0 28px ${accentColor}99`,
+                              }
+                            : { color: '#FFFFFF' }
+                        }
+                      >
+                        {line.text || '• • •'}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              ) : lyrics?.plainLyrics ? (
+                <div className="my-auto whitespace-pre-wrap text-xl font-medium leading-relaxed text-white/80">
+                  {lyrics.plainLyrics}
+                </div>
+              ) : (
+                <div className="m-auto flex flex-col items-center text-center text-white/45">
+                  <Mic2 size={40} className="mb-4 opacity-40" />
+                  <p className="text-base font-medium">No synced lyrics found for this song</p>
+                  <p className="mt-1 text-xs text-white/35">
+                    Sit back and enjoy the ambient mood backdrop
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
