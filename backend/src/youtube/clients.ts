@@ -29,6 +29,10 @@ export const USER_AGENT_WEB =
 export const ORIGIN_YOUTUBE_MUSIC = 'https://music.youtube.com';
 export const REFERER_YOUTUBE_MUSIC = `${ORIGIN_YOUTUBE_MUSIC}/`;
 export const API_URL_YOUTUBE_MUSIC = `${ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/`;
+export const ORIGIN_YOUTUBE_WWW = 'https://www.youtube.com';
+export const API_URL_YOUTUBE_WWW = `${ORIGIN_YOUTUBE_WWW}/youtubei/v1/`;
+export const YOUTUBE_CONSENT_COOKIE =
+  'SOCS=CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMwODI5LjA3X3AwGgJlbiACGgYIgJnPpwY; CONSENT=YES+cb';
 
 export const YouTubeClients = {
   WEB: {
@@ -38,6 +42,27 @@ export const YouTubeClients = {
     userAgent: USER_AGENT_WEB,
     loginSupported: false,
     useSignatureTimestamp: false,
+  } satisfies YouTubeClientConfig,
+
+  MWEB: {
+    clientName: 'MWEB',
+    clientVersion: '2.20260213.00.00',
+    clientId: '2',
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    loginSupported: false,
+    useSignatureTimestamp: false,
+  } satisfies YouTubeClientConfig,
+
+  TVHTML5_SIMPLY_EMBEDDED_PLAYER: {
+    clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+    clientVersion: '2.0',
+    clientId: '85',
+    userAgent:
+      'Mozilla/5.0 (SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 (KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15',
+    loginSupported: false,
+    useSignatureTimestamp: false,
+    isEmbedded: true,
   } satisfies YouTubeClientConfig,
 
   WEB_REMIX: {

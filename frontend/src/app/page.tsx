@@ -1,9 +1,9 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import { Flame, Play, Sparkles, Wand2 } from 'lucide-react';
+import { Flame, Play, RefreshCw, Sparkles, Wand2 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SectionShelf } from '@/components/MediaItemGrid';
 import { SongRow } from '@/components/SongRow';
 import { api } from '@/lib/api';
@@ -32,30 +32,33 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    api
-      .recommendationsHome()
-      .then((res) => {
-        if (!cancelled) {
-          setData(res);
-          setError(null);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to reach Echo backend');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+  // Guard against duplicate / empty-feed re-fetch loops across StrictMode or auth hydration
+  const fetchedKeyRef = useRef<string | null>(null);
+  const inFlightRef = useRef(false);
 
-    return () => {
-      cancelled = true;
-    };
+  const fetchHomeRecommendations = useCallback(async (force = false) => {
+    const userKey = user?.id ?? 'guest';
+    if (!force && (inFlightRef.current || fetchedKeyRef.current === userKey)) {
+      return;
+    }
+    inFlightRef.current = true;
+    fetchedKeyRef.current = userKey;
+    setLoading(true);
+    try {
+      const res = await api.recommendationsHome();
+      setData(res);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reach backend');
+    } finally {
+      inFlightRef.current = false;
+      setLoading(false);
+    }
   }, [user?.id]);
+
+  useEffect(() => {
+    void fetchHomeRecommendations(false);
+  }, [fetchHomeRecommendations]);
 
   const quickPickSongs: SongItem[] =
     data?.tasteMix?.songs && data.tasteMix.songs.length > 0
@@ -139,11 +142,21 @@ export default function HomePage() {
       </motion.section>
 
       {error && (
-        <div className="rounded-3xl border border-amber-400/25 bg-amber-500/10 p-5 text-sm text-amber-200">
-          {error} — make sure the backend server configured in{' '}
-          <code className="rounded bg-black/30 px-1.5 py-0.5 text-xs">NEXT_PUBLIC_API_URL</code>{' '}
-          {process.env.NEXT_PUBLIC_API_URL ? `(${process.env.NEXT_PUBLIC_API_URL}) ` : ''}
-          is running.
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-amber-400/25 bg-amber-500/10 p-5 text-sm text-amber-200">
+          <div>
+            {error} — make sure the backend server configured in{' '}
+            <code className="rounded bg-black/30 px-1.5 py-0.5 text-xs">NEXT_PUBLIC_API_URL</code>{' '}
+            {process.env.NEXT_PUBLIC_API_URL ? `(${process.env.NEXT_PUBLIC_API_URL}) ` : ''}
+            is running.
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchHomeRecommendations(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3.5 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-400/30"
+          >
+            <RefreshCw size={13} />
+            <span>Retry</span>
+          </button>
         </div>
       )}
 

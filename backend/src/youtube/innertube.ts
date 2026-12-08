@@ -1,13 +1,21 @@
 import crypto from 'node:crypto';
+import yts from 'yt-search';
 import {
   API_URL_YOUTUBE_MUSIC,
   ORIGIN_YOUTUBE_MUSIC,
   REFERER_YOUTUBE_MUSIC,
+  YOUTUBE_CONSENT_COOKIE,
   YouTubeClients,
   buildClientContext,
   type YouTubeClientConfig,
   type YouTubeLocale,
 } from './clients.js';
+import {
+  getResilientDefaultHomeSections,
+  searchWithAlternateClients,
+  searchWithPipedAndInvidious,
+  searchWithYtSearch,
+} from './resilientSearch.js';
 import type {
   AlbumItem,
   AlbumPage,
@@ -646,7 +654,9 @@ export class InnerTubeClient {
 
     const activeCookie = overrideCookie ?? this.cookie;
     if (setLogin && client.loginSupported && activeCookie) {
-      headers.cookie = activeCookie;
+      headers.cookie = activeCookie.includes('SOCS=')
+        ? activeCookie
+        : `${activeCookie}; ${YOUTUBE_CONSENT_COOKIE}`;
       const cookieMap = this.parseCookieMap(activeCookie);
       const sapisid = cookieMap.SAPISID;
       if (sapisid) {
@@ -657,6 +667,8 @@ export class InnerTubeClient {
           .digest('hex');
         headers.Authorization = `SAPISIDHASH ${currentTime}_${hash}`;
       }
+    } else {
+      headers.cookie = YOUTUBE_CONSENT_COOKIE;
     }
 
     return headers;
@@ -724,106 +736,157 @@ export class InnerTubeClient {
       query,
       ...(filter ? { params: decodeURIComponent(filter) } : {}),
     };
-    const data = await this.post('search', YouTubeClients.WEB_REMIX, body, {
-      setLogin: effectiveLogin,
-    });
-    const sections: AnyJson[] =
-      data.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content
-        ?.sectionListRenderer?.contents ?? [];
-    const shelf = sections.find((s) => s?.musicShelfRenderer)?.musicShelfRenderer;
-    const items: YTItem[] = (shelf?.contents ?? [])
-      .map((c: AnyJson) => parseListItemRenderer(c?.musicResponsiveListItemRenderer))
-      .filter((i: YTItem | null): i is YTItem => i !== null);
 
-    return {
-      items,
-      continuation: getContinuationToken(shelf),
-    };
+    try {
+      const data = await this.post('search', YouTubeClients.WEB_REMIX, body, {
+        setLogin: effectiveLogin,
+      });
+      const sections: AnyJson[] =
+        data.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+          ?.sectionListRenderer?.contents ?? [];
+      const shelf = sections.find((s) => s?.musicShelfRenderer)?.musicShelfRenderer;
+      const items: YTItem[] = (shelf?.contents ?? [])
+        .map((c: AnyJson) => parseListItemRenderer(c?.musicResponsiveListItemRenderer))
+        .filter((i: YTItem | null): i is YTItem => i !== null);
+
+      if (items.length > 0) {
+        return {
+          items,
+          continuation: getContinuationToken(shelf),
+        };
+      }
+      console.warn(
+        `[YouTubeSearch Tier 1 WEB_REMIX] returned 0 items for query="${query}", running fallbacks`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[YouTubeSearch Tier 1 WEB_REMIX] failed for query="${query}": ${msg}`,
+      );
+    }
+
+    // Tier 2: Alternate YouTube InnerTube clients (WEB, MWEB, TVHTML5_SIMPLY_EMBEDDED_PLAYER) with explicit consent cookies
+    const altItems = await searchWithAlternateClients(query, this.locale, this.visitorData);
+    if (altItems.length > 0) {
+      return { items: altItems, continuation: null };
+    }
+
+    // Tier 3: yt-search scraper fallback
+    const ytsItems = await searchWithYtSearch(query);
+    if (ytsItems.length > 0) {
+      return { items: ytsItems, continuation: null };
+    }
+
+    // Tier 4: Public Piped / Invidious search APIs
+    const proxyItems = await searchWithPipedAndInvidious(query);
+    if (proxyItems.length === 0) {
+      console.warn(
+        `[YouTubeSearch] All search tiers exhausted with 0 items for query="${query}"`,
+      );
+    }
+    return { items: proxyItems, continuation: null };
   }
 
   async searchSummary(query: string): Promise<SearchSummaryPage> {
     const effectiveLogin = Boolean(this.cookie);
-    const data = await this.post(
-      'search',
-      YouTubeClients.WEB_REMIX,
-      {
-        context: buildClientContext(
-          YouTubeClients.WEB_REMIX,
-          this.locale,
-          this.visitorData,
-          effectiveLogin ? this.dataSyncId : null,
-        ),
-        query,
-      },
-      { setLogin: effectiveLogin },
-    );
+    try {
+      const data = await this.post(
+        'search',
+        YouTubeClients.WEB_REMIX,
+        {
+          context: buildClientContext(
+            YouTubeClients.WEB_REMIX,
+            this.locale,
+            this.visitorData,
+            effectiveLogin ? this.dataSyncId : null,
+          ),
+          query,
+        },
+        { setLogin: effectiveLogin },
+      );
 
-    const contents: AnyJson[] =
-      data.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content
-        ?.sectionListRenderer?.contents ?? [];
+      const contents: AnyJson[] =
+        data.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+          ?.sectionListRenderer?.contents ?? [];
 
-    const summaries: SearchSummary[] = [];
-    const rankedMap = new Map<string, YTItem>();
-    const addRanked = (item: YTItem) => {
-      const key = item.type === 'album' ? item.browseId : item.id;
-      if (!rankedMap.has(key)) rankedMap.set(key, item);
-    };
+      const summaries: SearchSummary[] = [];
+      const rankedMap = new Map<string, YTItem>();
+      const addRanked = (item: YTItem) => {
+        const key = item.type === 'album' ? item.browseId : item.id;
+        if (!rankedMap.has(key)) rankedMap.set(key, item);
+      };
 
-    for (const section of contents) {
-      if (section?.musicCardShelfRenderer) {
-        const card = section.musicCardShelfRenderer;
-        const cardTitle =
-          card.header?.musicCardShelfHeaderBasicRenderer?.title?.runs?.[0]?.text ?? 'Top result';
-        const items: YTItem[] = [];
-        const topWatchId = card.onTap?.watchEndpoint?.videoId;
-        if (topWatchId) {
-          const topTitle = card.title?.runs?.[0]?.text ? cleanApiText(card.title.runs[0].text) : '';
-          const subSegs = splitRunsBySeparator(card.subtitle?.runs);
-          const artists: ArtistRef[] = oddElements(subSegs[1] ?? [])
-            .filter((r) => Boolean(r.text))
-            .map((r) => ({
-              name: cleanApiText(r.text ?? ''),
-              id: r.navigationEndpoint?.browseEndpoint?.browseId ?? null,
-            }));
-          const thumb = getThumbnailUrl(card.thumbnail) ?? '';
-          if (topTitle && thumb) {
-            items.push({
-              type: 'song',
-              id: topWatchId,
-              title: topTitle,
-              artists,
-              album: null,
-              duration: parseDurationSeconds(subSegs[subSegs.length - 1]?.[0]?.text),
-              thumbnail: thumb,
-              explicit: isExplicitBadges(card.subtitleBadges),
-              musicVideoType:
-                card.onTap?.watchEndpoint?.watchEndpointMusicSupportedConfigs
-                  ?.watchEndpointMusicConfig?.musicVideoType ?? null,
-            });
+      for (const section of contents) {
+        if (section?.musicCardShelfRenderer) {
+          const card = section.musicCardShelfRenderer;
+          const cardTitle =
+            card.header?.musicCardShelfHeaderBasicRenderer?.title?.runs?.[0]?.text ?? 'Top result';
+          const items: YTItem[] = [];
+          const topWatchId = card.onTap?.watchEndpoint?.videoId;
+          if (topWatchId) {
+            const topTitle = card.title?.runs?.[0]?.text ? cleanApiText(card.title.runs[0].text) : '';
+            const subSegs = splitRunsBySeparator(card.subtitle?.runs);
+            const artists: ArtistRef[] = oddElements(subSegs[1] ?? [])
+              .filter((r) => Boolean(r.text))
+              .map((r) => ({
+                name: cleanApiText(r.text ?? ''),
+                id: r.navigationEndpoint?.browseEndpoint?.browseId ?? null,
+              }));
+            const thumb = getThumbnailUrl(card.thumbnail) ?? '';
+            if (topTitle && thumb) {
+              items.push({
+                type: 'song',
+                id: topWatchId,
+                title: topTitle,
+                artists,
+                album: null,
+                duration: parseDurationSeconds(subSegs[subSegs.length - 1]?.[0]?.text),
+                thumbnail: thumb,
+                explicit: isExplicitBadges(card.subtitleBadges),
+                musicVideoType:
+                  card.onTap?.watchEndpoint?.watchEndpointMusicSupportedConfigs
+                    ?.watchEndpointMusicConfig?.musicVideoType ?? null,
+              });
+            }
+          }
+          for (const c of card.contents ?? []) {
+            const parsed = parseListItemRenderer(c?.musicResponsiveListItemRenderer);
+            if (parsed) items.push(parsed);
+          }
+          if (items.length > 0) {
+            summaries.push({ title: cardTitle, items });
+            items.forEach(addRanked);
+          }
+        } else if (section?.musicShelfRenderer) {
+          const shelf = section.musicShelfRenderer;
+          const title = shelf.title?.runs?.[0]?.text ?? 'Other results';
+          const items: YTItem[] = (shelf.contents ?? [])
+            .map((c: AnyJson) => parseListItemRenderer(c?.musicResponsiveListItemRenderer))
+            .filter((i: YTItem | null): i is YTItem => i !== null);
+          if (items.length > 0) {
+            summaries.push({ title, items });
+            items.forEach(addRanked);
           }
         }
-        for (const c of card.contents ?? []) {
-          const parsed = parseListItemRenderer(c?.musicResponsiveListItemRenderer);
-          if (parsed) items.push(parsed);
-        }
-        if (items.length > 0) {
-          summaries.push({ title: cardTitle, items });
-          items.forEach(addRanked);
-        }
-      } else if (section?.musicShelfRenderer) {
-        const shelf = section.musicShelfRenderer;
-        const title = shelf.title?.runs?.[0]?.text ?? 'Other results';
-        const items: YTItem[] = (shelf.contents ?? [])
-          .map((c: AnyJson) => parseListItemRenderer(c?.musicResponsiveListItemRenderer))
-          .filter((i: YTItem | null): i is YTItem => i !== null);
-        if (items.length > 0) {
-          summaries.push({ title, items });
-          items.forEach(addRanked);
-        }
       }
+
+      if (rankedMap.size > 0) {
+        return { summaries, ranked: Array.from(rankedMap.values()) };
+      }
+      console.warn(
+        `[YouTubeSearchSummary WEB_REMIX] returned 0 items for query="${query}", falling back to search()`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[YouTubeSearchSummary WEB_REMIX] failed for query="${query}": ${msg}`);
     }
 
-    return { summaries, ranked: Array.from(rankedMap.values()) };
+    const fallback = await this.search(query, SearchFilter.SONG);
+    return {
+      summaries:
+        fallback.items.length > 0 ? [{ title: 'Top Results', items: fallback.items }] : [],
+      ranked: fallback.items,
+    };
   }
 
   async searchContinuation(continuation: string): Promise<SearchResult> {
@@ -846,85 +909,113 @@ export class InnerTubeClient {
     };
   }
 
+  async getDefaultSections(): Promise<HomeSection[]> {
+    return getResilientDefaultHomeSections(async (q) => {
+      const res = await this.search(q, SearchFilter.SONG);
+      return res.items;
+    });
+  }
+
   async home(
     continuation?: string,
     browseId = 'FEmusic_home',
     params?: string,
   ): Promise<HomePage> {
-    const body = {
-      context: buildClientContext(YouTubeClients.WEB_REMIX, this.locale, this.visitorData, null),
-      ...(continuation ? { continuation } : { browseId, ...(params ? { params } : {}) }),
-    };
-    const data = await this.post('browse', YouTubeClients.WEB_REMIX, body);
+    try {
+      const body = {
+        context: buildClientContext(YouTubeClients.WEB_REMIX, this.locale, this.visitorData, null),
+        ...(continuation ? { continuation } : { browseId, ...(params ? { params } : {}) }),
+      };
+      const data = await this.post('browse', YouTubeClients.WEB_REMIX, body);
 
-    const sectionList = continuation
-      ? data.continuationContents?.sectionListContinuation
-      : data.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
-          ?.sectionListRenderer;
+      const sectionList = continuation
+        ? data.continuationContents?.sectionListContinuation
+        : data.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+            ?.sectionListRenderer;
 
-    const sections: HomeSection[] = [];
-    for (const content of sectionList?.contents ?? []) {
-      const shelf = content?.musicCarouselShelfRenderer;
-      if (!shelf) continue;
-      const title = shelf.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs?.[0]?.text;
-      if (!title) continue;
-      const items: YTItem[] = [];
-      for (const c of shelf.contents ?? []) {
-        const item =
-          (c?.musicTwoRowItemRenderer && parseTwoRowRenderer(c.musicTwoRowItemRenderer)) ||
-          (c?.musicResponsiveListItemRenderer &&
-            parseListItemRenderer(c.musicResponsiveListItemRenderer));
-        if (item) items.push(item);
+      const sections: HomeSection[] = [];
+      for (const content of sectionList?.contents ?? []) {
+        const shelf = content?.musicCarouselShelfRenderer;
+        if (!shelf) continue;
+        const title = shelf.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs?.[0]?.text;
+        if (!title) continue;
+        const items: YTItem[] = [];
+        for (const c of shelf.contents ?? []) {
+          const item =
+            (c?.musicTwoRowItemRenderer && parseTwoRowRenderer(c.musicTwoRowItemRenderer)) ||
+            (c?.musicResponsiveListItemRenderer &&
+              parseListItemRenderer(c.musicResponsiveListItemRenderer));
+          if (item) items.push(item);
+        }
+        if (items.length === 0) continue;
+
+        const moreEp =
+          shelf.header?.musicCarouselShelfBasicHeaderRenderer?.moreContentButton?.buttonRenderer
+            ?.navigationEndpoint?.browseEndpoint;
+        sections.push({
+          title,
+          label:
+            shelf.header?.musicCarouselShelfBasicHeaderRenderer?.strapline?.runs?.[0]?.text ?? null,
+          thumbnail:
+            getThumbnailUrl(shelf.header?.musicCarouselShelfBasicHeaderRenderer?.thumbnail) ??
+            getThumbnailUrl(shelf.contents?.[0]?.musicTwoRowItemRenderer?.thumbnailRenderer) ??
+            null,
+          endpoint: moreEp?.browseId
+            ? { browseId: moreEp.browseId, params: moreEp.params ?? null }
+            : null,
+          items,
+        });
       }
-      if (items.length === 0) continue;
 
-      const moreEp =
-        shelf.header?.musicCarouselShelfBasicHeaderRenderer?.moreContentButton?.buttonRenderer
-          ?.navigationEndpoint?.browseEndpoint;
-      sections.push({
-        title,
-        label:
-          shelf.header?.musicCarouselShelfBasicHeaderRenderer?.strapline?.runs?.[0]?.text ?? null,
-        thumbnail:
-          getThumbnailUrl(shelf.header?.musicCarouselShelfBasicHeaderRenderer?.thumbnail) ??
-          getThumbnailUrl(shelf.contents?.[0]?.musicTwoRowItemRenderer?.thumbnailRenderer) ??
-          null,
-        endpoint: moreEp?.browseId
-          ? { browseId: moreEp.browseId, params: moreEp.params ?? null }
-          : null,
-        items,
-      });
+      const chips: HomeChip[] | null = continuation
+        ? null
+        : (sectionList?.header?.chipCloudRenderer?.chips ?? [])
+            .map((c: AnyJson): HomeChip | null => {
+              const chip = c?.chipCloudChipRenderer;
+              const title = chip?.text?.runs?.[0]?.text;
+              if (!title) return null;
+              return {
+                title,
+                endpoint: chip?.navigationEndpoint?.browseEndpoint?.browseId
+                  ? {
+                      browseId: chip.navigationEndpoint.browseEndpoint.browseId,
+                      params: chip.navigationEndpoint.browseEndpoint.params ?? null,
+                    }
+                  : null,
+                deselectEndpoint: chip?.onDeselectedCommand?.browseEndpoint?.browseId
+                  ? {
+                      browseId: chip.onDeselectedCommand.browseEndpoint.browseId,
+                      params: chip.onDeselectedCommand.browseEndpoint.params ?? null,
+                    }
+                  : null,
+              };
+            })
+            .filter((c: HomeChip | null): c is HomeChip => c !== null);
+
+      if (sections.length > 0 || continuation) {
+        return {
+          chips,
+          sections,
+          continuation: getContinuationToken(sectionList),
+        };
+      }
+      console.warn(
+        `[YouTubeHome WEB_REMIX] returned 0 sections for browseId="${browseId}", building resilient default shelves`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[YouTubeHome WEB_REMIX] failed for browseId="${browseId}": ${msg}`);
     }
 
-    const chips: HomeChip[] | null = continuation
-      ? null
-      : (sectionList?.header?.chipCloudRenderer?.chips ?? [])
-          .map((c: AnyJson): HomeChip | null => {
-            const chip = c?.chipCloudChipRenderer;
-            const title = chip?.text?.runs?.[0]?.text;
-            if (!title) return null;
-            return {
-              title,
-              endpoint: chip?.navigationEndpoint?.browseEndpoint?.browseId
-                ? {
-                    browseId: chip.navigationEndpoint.browseEndpoint.browseId,
-                    params: chip.navigationEndpoint.browseEndpoint.params ?? null,
-                  }
-                : null,
-              deselectEndpoint: chip?.onDeselectedCommand?.browseEndpoint?.browseId
-                ? {
-                    browseId: chip.onDeselectedCommand.browseEndpoint.browseId,
-                    params: chip.onDeselectedCommand.browseEndpoint.params ?? null,
-                  }
-                : null,
-            };
-          })
-          .filter((c: HomeChip | null): c is HomeChip => c !== null);
+    if (continuation) {
+      return { chips: null, sections: [], continuation: null };
+    }
 
+    const fallbackSections = await this.getDefaultSections();
     return {
-      chips,
-      sections,
-      continuation: getContinuationToken(sectionList),
+      chips: null,
+      sections: fallbackSections,
+      continuation: null,
     };
   }
 
@@ -1182,75 +1273,114 @@ export class InnerTubeClient {
   }
 
   async next(endpoint: WatchEndpoint, continuation?: string): Promise<NextResult> {
-    const data = await this.post(
-      'next',
-      YouTubeClients.WEB_REMIX,
-      {
-        context: buildClientContext(
-          YouTubeClients.WEB_REMIX,
-          this.locale,
-          this.visitorData,
-          this.dataSyncId,
-        ),
-        videoId: endpoint.videoId ?? undefined,
-        playlistId: endpoint.playlistId ?? undefined,
-        playlistSetVideoId: endpoint.playlistSetVideoId ?? undefined,
-        index: endpoint.index ?? undefined,
-        params: endpoint.params ?? undefined,
-        ...(continuation ? { continuation } : {}),
-      },
-      { setLogin: Boolean(this.cookie) },
-    );
+    try {
+      const data = await this.post(
+        'next',
+        YouTubeClients.WEB_REMIX,
+        {
+          context: buildClientContext(
+            YouTubeClients.WEB_REMIX,
+            this.locale,
+            this.visitorData,
+            this.dataSyncId,
+          ),
+          videoId: endpoint.videoId ?? undefined,
+          playlistId: endpoint.playlistId ?? undefined,
+          playlistSetVideoId: endpoint.playlistSetVideoId ?? undefined,
+          index: endpoint.index ?? undefined,
+          params: endpoint.params ?? undefined,
+          ...(continuation ? { continuation } : {}),
+        },
+        { setLogin: Boolean(this.cookie) },
+      );
 
-    const watchNext =
-      data.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
-        ?.watchNextTabbedResultsRenderer;
-    const panelRenderer =
-      data.continuationContents?.playlistPanelContinuation ??
-      watchNext?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content
-        ?.playlistPanelRenderer;
+      const watchNext =
+        data.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+          ?.watchNextTabbedResultsRenderer;
+      const panelRenderer =
+        data.continuationContents?.playlistPanelContinuation ??
+        watchNext?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content
+          ?.playlistPanelRenderer;
 
-    const contents: AnyJson[] = panelRenderer?.contents ?? [];
-    const parsedEntries = contents
-      .map((c) => parsePlaylistPanelVideo(c?.playlistPanelVideoRenderer))
-      .filter((x): x is { song: SongItem; selected: boolean } => x !== null);
+      const contents: AnyJson[] = panelRenderer?.contents ?? [];
+      const parsedEntries = contents
+        .map((c) => parsePlaylistPanelVideo(c?.playlistPanelVideoRenderer))
+        .filter((x): x is { song: SongItem; selected: boolean } => x !== null);
 
-    const songs = parsedEntries.map((e) => e.song);
-    const selectedIdx = parsedEntries.findIndex((e) => e.selected);
-    const currentIndex = selectedIdx >= 0 ? selectedIdx : null;
+      const songs = parsedEntries.map((e) => e.song);
+      const selectedIdx = parsedEntries.findIndex((e) => e.selected);
+      const currentIndex = selectedIdx >= 0 ? selectedIdx : null;
 
-    const title: string | null =
-      watchNext?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.header
-        ?.musicQueueHeaderRenderer?.subtitle?.runs?.[0]?.text ?? null;
+      const title: string | null =
+        watchNext?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.header
+          ?.musicQueueHeaderRenderer?.subtitle?.runs?.[0]?.text ?? null;
 
-    const lyricsEp = watchNext?.tabs?.[1]?.tabRenderer?.endpoint?.browseEndpoint;
-    const relatedEp = watchNext?.tabs?.[2]?.tabRenderer?.endpoint?.browseEndpoint;
+      const lyricsEp = watchNext?.tabs?.[1]?.tabRenderer?.endpoint?.browseEndpoint;
+      const relatedEp = watchNext?.tabs?.[2]?.tabRenderer?.endpoint?.browseEndpoint;
 
-    const automixEp =
-      contents[contents.length - 1]?.automixPreviewVideoRenderer?.content
-        ?.automixPlaylistVideoRenderer?.navigationEndpoint?.watchPlaylistEndpoint;
-    if (automixEp) {
-      const automixResult = await this.next(automixEp);
-      return {
-        ...automixResult,
-        title: title ?? automixResult.title,
-        items: [...songs, ...automixResult.items],
-        lyricsEndpoint: lyricsEp?.browseId ? { browseId: lyricsEp.browseId } : automixResult.lyricsEndpoint,
-        relatedEndpoint: relatedEp?.browseId
-          ? { browseId: relatedEp.browseId }
-          : automixResult.relatedEndpoint,
-        currentIndex,
-        endpoint: automixEp,
-      };
+      const automixEp =
+        contents[contents.length - 1]?.automixPreviewVideoRenderer?.content
+          ?.automixPlaylistVideoRenderer?.navigationEndpoint?.watchPlaylistEndpoint;
+      if (automixEp) {
+        const automixResult = await this.next(automixEp);
+        return {
+          ...automixResult,
+          title: title ?? automixResult.title,
+          items: [...songs, ...automixResult.items],
+          lyricsEndpoint: lyricsEp?.browseId ? { browseId: lyricsEp.browseId } : automixResult.lyricsEndpoint,
+          relatedEndpoint: relatedEp?.browseId
+            ? { browseId: relatedEp.browseId }
+            : automixResult.relatedEndpoint,
+          currentIndex,
+          endpoint: automixEp,
+        };
+      }
+
+      if (songs.length > 0) {
+        return {
+          title,
+          items: songs,
+          currentIndex,
+          lyricsEndpoint: lyricsEp?.browseId ? { browseId: lyricsEp.browseId } : null,
+          relatedEndpoint: relatedEp?.browseId ? { browseId: relatedEp.browseId } : null,
+          continuation: getContinuationToken(panelRenderer),
+          endpoint,
+        };
+      }
+      console.warn(
+        `[YouTubeNext WEB_REMIX] returned 0 songs for videoId="${endpoint.videoId ?? ''}", falling back to search mix`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[YouTubeNext WEB_REMIX] failed for videoId="${endpoint.videoId ?? ''}": ${msg}`);
     }
 
+    // Cloud-resilient fallback for Radio / Up Next when /next blocks
+    let seedQuery = 'Trending Bollywood Chill Hits';
+    if (endpoint.videoId) {
+      try {
+        const video = (await yts({ videoId: endpoint.videoId })) as {
+          title?: string;
+          author?: { name?: string };
+        };
+        if (video?.title) {
+          seedQuery = `${video.title} ${video.author?.name ?? ''} mix`.trim();
+        }
+      } catch {
+        // Use generic seed query
+      }
+    }
+    const fallbackSearch = await this.search(seedQuery, SearchFilter.SONG);
+    const items = fallbackSearch.items
+      .filter((i): i is SongItem => i.type === 'song' && i.id !== endpoint.videoId)
+      .slice(0, 15);
     return {
-      title,
-      items: songs,
-      currentIndex,
-      lyricsEndpoint: lyricsEp?.browseId ? { browseId: lyricsEp.browseId } : null,
-      relatedEndpoint: relatedEp?.browseId ? { browseId: relatedEp.browseId } : null,
-      continuation: getContinuationToken(panelRenderer),
+      title: 'Up Next Mix',
+      items,
+      currentIndex: null,
+      lyricsEndpoint: null,
+      relatedEndpoint: null,
+      continuation: null,
       endpoint,
     };
   }

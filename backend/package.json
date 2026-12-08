@@ -14,7 +14,8 @@
     "@supabase/supabase-js": "^2.49.1",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
-    "pg": "^8.14.1"
+    "pg": "^8.14.1",
+    "yt-search": "^2.13.1"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

@@ -301,10 +301,29 @@ export class RecommendationEngine extends LocalTasteEngine {
     const { userId, spDc, spKey } = params;
 
     const [tasteMix, topGenres, ytHome] = await Promise.all([
-      userId ? this.generate(userId, MAX_SUGGESTIONS).catch(() => null) : Promise.resolve(null),
-      userId ? genresRepository.topGenres(userId, 10).catch(() => []) : Promise.resolve([]),
-      youtube.home().catch(() => ({ sections: [] as HomeSection[], chips: null, continuation: null })),
+      userId
+        ? this.generate(userId, MAX_SUGGESTIONS).catch((err) => {
+            console.warn('[RecommendationEngine] generate() failed:', err instanceof Error ? err.message : err);
+            return null;
+          })
+        : Promise.resolve(null),
+      userId
+        ? genresRepository.topGenres(userId, 10).catch((err) => {
+            console.warn('[RecommendationEngine] topGenres() failed:', err instanceof Error ? err.message : err);
+            return [];
+          })
+        : Promise.resolve([]),
+      youtube.home().catch(async (err) => {
+        console.warn('[RecommendationEngine] youtube.home() failed, using resilient sections:', err instanceof Error ? err.message : err);
+        const sections = await youtube.getDefaultSections().catch(() => []);
+        return { sections, chips: null, continuation: null };
+      }),
     ]);
+
+    const resolvedHomeSections =
+      ytHome.sections.length > 0
+        ? ytHome.sections
+        : await youtube.getDefaultSections().catch(() => []);
 
     // Spotify enrichment if connected via user_integrations or request headers
     const spotifyResult: HomeRecommendationsResponse['spotify'] = {
@@ -343,10 +362,16 @@ export class RecommendationEngine extends LocalTasteEngine {
     // Cold-start / discovery charts fallback (India & Global) so brand-new users always see rich music
     let indiaCharts: SongItem[] = [];
     let globalCharts: SongItem[] = [];
-    if (!personalized || ytHome.sections.length === 0) {
+    if (!personalized || resolvedHomeSections.length === 0 || ytHome.sections.length === 0) {
       const [indiaRes, globalRes] = await Promise.all([
-        youtube.search('Top 50 India trending hindi songs', SearchFilter.SONG).catch(() => null),
-        youtube.search('Global Top 50 hits', SearchFilter.SONG).catch(() => null),
+        youtube.search('Top 50 India trending hindi songs', SearchFilter.SONG).catch((err) => {
+          console.warn('[RecommendationEngine] India chart search failed:', err instanceof Error ? err.message : err);
+          return null;
+        }),
+        youtube.search('Global Top 50 hits', SearchFilter.SONG).catch((err) => {
+          console.warn('[RecommendationEngine] Global chart search failed:', err instanceof Error ? err.message : err);
+          return null;
+        }),
       ]);
       indiaCharts = (indiaRes?.items ?? [])
         .filter((item): item is SongItem => item.type === 'song')
@@ -361,7 +386,7 @@ export class RecommendationEngine extends LocalTasteEngine {
       timeOfDay,
       tasteMix,
       topGenres,
-      youtubeSections: ytHome.sections,
+      youtubeSections: resolvedHomeSections,
       spotify: spotifyResult,
       charts: {
         india: indiaCharts,
