@@ -6,6 +6,8 @@ import { formatArtists, upgradeThumbnail } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
   registerAudioEnergySampler,
+  registerIframeLoadHandler,
+  registerPlaybackHandler,
   registerSeekHandler,
   usePlayerStore,
 } from '@/store/usePlayerStore';
@@ -21,6 +23,7 @@ declare global {
           events?: {
             onReady?: (e: { target: YtPlayerInstance }) => void;
             onStateChange?: (e: { data: number; target: YtPlayerInstance }) => void;
+            onError?: () => void;
           };
         },
       ) => YtPlayerInstance;
@@ -28,6 +31,7 @@ declare global {
         ENDED: number;
         PLAYING: number;
         PAUSED: number;
+        BUFFERING: number;
       };
     };
     onYouTubeIframeAPIReady?: () => void;
@@ -47,9 +51,17 @@ interface YtPlayerInstance {
   destroy: () => void;
 }
 
+const BUFFERING_SAFETY_TIMEOUT_MS = 2500;
+
 export function AudioEngine() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytPlayerRef = useRef<YtPlayerInstance | null>(null);
+  const ytPlayerReadyRef = useRef(false);
+  const pendingVideoIdRef = useRef<string | null>(null);
+  const lastLoadedVideoIdRef = useRef<string | null>(null);
+  const isInitialTrackLoadRef = useRef(false);
+  const loadingSafetyTimerRef = useRef<number | null>(null);
+
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -78,21 +90,146 @@ export function AudioEngine() {
 
   const setCommandPaletteOpen = useAuthStore((s) => s.setCommandPaletteOpen);
 
-  // Setup Web Audio AnalyserNode for beat-reactive canvas pulse in direct mode
+  const clearLoadingSafetyTimer = () => {
+    if (loadingSafetyTimerRef.current !== null) {
+      window.clearTimeout(loadingSafetyTimerRef.current);
+      loadingSafetyTimerRef.current = null;
+    }
+  };
+
+  const armLoadingSafetyTimer = () => {
+    clearLoadingSafetyTimer();
+    loadingSafetyTimerRef.current = window.setTimeout(() => {
+      loadingSafetyTimerRef.current = null;
+      isInitialTrackLoadRef.current = false;
+      usePlayerStore.setState({ isLoading: false });
+    }, BUFFERING_SAFETY_TIMEOUT_MS);
+  };
+
+  const loadIntoYtPlayer = (videoId: string) => {
+    if (!videoId) return;
+    isInitialTrackLoadRef.current = true;
+    lastSponsorSkipRef.current = -1;
+    armLoadingSafetyTimer();
+
+    // Pause HTML5 <audio> if switching from an offline direct track
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+
+    if (ytPlayerRef.current && ytPlayerReadyRef.current) {
+      if (lastLoadedVideoIdRef.current !== videoId) {
+        lastLoadedVideoIdRef.current = videoId;
+        ytPlayerRef.current.loadVideoById(videoId);
+      } else {
+        ytPlayerRef.current.playVideo();
+      }
+      ytPlayerRef.current.setVolume(Math.round(usePlayerStore.getState().volume * 100));
+    } else {
+      pendingVideoIdRef.current = videoId;
+    }
+  };
+
+  // Preload YouTube IFrame API & create hidden reusable YT.Player immediately on app mount
+  useEffect(() => {
+    const createReusablePlayer = () => {
+      if (ytPlayerRef.current || !ytContainerRef.current || !window.YT?.Player) return;
+
+      ytPlayerRef.current = new window.YT.Player(ytContainerRef.current, {
+        playerVars: {
+          autoplay: 1,
+          controls: 0,
+          disablekb: 1,
+          rel: 0,
+          playsinline: 1,
+          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+        },
+        events: {
+          onReady: (e) => {
+            ytPlayerReadyRef.current = true;
+            const st = usePlayerStore.getState();
+            e.target.setVolume(Math.round(st.volume * 100));
+            if (st.muted) e.target.mute();
+            else e.target.unMute();
+
+            const queuedId =
+              pendingVideoIdRef.current ??
+              (st.streamMode === 'iframe' && st.currentTrack ? st.currentTrack.id : null);
+            if (queuedId) {
+              pendingVideoIdRef.current = null;
+              lastLoadedVideoIdRef.current = queuedId;
+              isInitialTrackLoadRef.current = true;
+              armLoadingSafetyTimer();
+              e.target.loadVideoById(queuedId);
+            }
+          },
+          onStateChange: (e) => {
+            if (e.data === 0) {
+              clearLoadingSafetyTimer();
+              isInitialTrackLoadRef.current = false;
+              usePlayerStore.setState({ isLoading: false });
+              void usePlayerStore.getState().nextTrack({ auto: true });
+            } else if (e.data === 1) {
+              clearLoadingSafetyTimer();
+              isInitialTrackLoadRef.current = false;
+              const d = e.target.getDuration();
+              if (d > 0) setDuration(d);
+              usePlayerStore.setState({ isLoading: false, isPlaying: true });
+            } else if (e.data === 2) {
+              clearLoadingSafetyTimer();
+              isInitialTrackLoadRef.current = false;
+              usePlayerStore.setState({ isLoading: false, isPlaying: false });
+            } else if (e.data === 3) {
+              if (isInitialTrackLoadRef.current) {
+                usePlayerStore.setState({ isLoading: true });
+                armLoadingSafetyTimer();
+              }
+            }
+          },
+          onError: () => {
+            clearLoadingSafetyTimer();
+            isInitialTrackLoadRef.current = false;
+            usePlayerStore.setState({ isLoading: false, isPlaying: false });
+          },
+        },
+      });
+    };
+
+    if (window.YT?.Player) {
+      createReusablePlayer();
+    } else {
+      const existingScript = document.querySelector('script[src*="youtube.com/iframe_api"]');
+      if (!existingScript) {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        tag.async = true;
+        document.body.appendChild(tag);
+      }
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        prevReady?.();
+        createReusablePlayer();
+      };
+    }
+
+    return () => {
+      clearLoadingSafetyTimer();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Setup Web Audio AnalyserNode for beat-reactive canvas pulse
   useEffect(() => {
     registerAudioEnergySampler(() => {
       const analyser = analyserRef.current;
       const arr = dataArrayRef.current;
       if (analyser && arr && usePlayerStore.getState().isPlaying && streamMode === 'direct') {
         analyser.getByteFrequencyData(arr);
-        // Average low + mid bins (0..24) for smooth bass energy
         let sum = 0;
         const bins = Math.min(24, arr.length);
         for (let i = 0; i < bins; i += 1) sum += arr[i];
         return sum / (bins * 255);
       }
       if (usePlayerStore.getState().isPlaying) {
-        // Organic synthetic pulse fallback when in iframe mode or before AudioContext resumes
         const t = performance.now() * 0.004;
         return 0.22 + 0.14 * Math.sin(t) * Math.sin(t * 1.7);
       }
@@ -102,7 +239,7 @@ export function AudioEngine() {
     return () => registerAudioEnergySampler(null);
   }, [streamMode]);
 
-  // Register imperative seek handler
+  // Register imperative seek, iframe load, and play/pause handlers
   useEffect(() => {
     registerSeekHandler((seconds) => {
       if (usePlayerStore.getState().streamMode === 'iframe') {
@@ -111,13 +248,50 @@ export function AudioEngine() {
         audioRef.current.currentTime = seconds;
       }
     });
-    return () => registerSeekHandler(null);
-  }, []);
 
-  // Load direct audio source when streamUrl changes (prefers IndexedDB offline blob if cached)
+    registerIframeLoadHandler((videoId) => {
+      loadIntoYtPlayer(videoId);
+    });
+
+    registerPlaybackHandler({
+      play: () => {
+        if (usePlayerStore.getState().streamMode === 'iframe') {
+          if (ytPlayerRef.current && ytPlayerReadyRef.current) {
+            ytPlayerRef.current.playVideo();
+          }
+        } else if (audioRef.current) {
+          audioRef.current.play().catch(() => {});
+        }
+      },
+      pause: () => {
+        if (usePlayerStore.getState().streamMode === 'iframe') {
+          ytPlayerRef.current?.pauseVideo();
+        } else if (audioRef.current) {
+          audioRef.current.pause();
+        }
+      },
+    });
+
+    return () => {
+      registerSeekHandler(null);
+      registerIframeLoadHandler(null);
+      registerPlaybackHandler(null);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep YouTube IFrame synced whenever currentTrack changes in iframe mode
+  useEffect(() => {
+    if (streamMode !== 'iframe' || !currentTrack) return;
+    loadIntoYtPlayer(currentTrack.id);
+  }, [streamMode, currentTrack?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Load direct audio source when streamUrl changes (IndexedDB offline blobs or non-YT streams)
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || streamMode !== 'direct' || !streamUrl) return;
+
+    // Pause reusable YouTube IFrame when playing local direct audio
+    ytPlayerRef.current?.pauseVideo();
 
     let cancelled = false;
     let createdObjectUrl: string | null = streamUrl.startsWith('blob:') ? streamUrl : null;
@@ -159,7 +333,9 @@ export function AudioEngine() {
     const audio = audioRef.current;
     if (!audio || audioCtxRef.current || streamMode !== 'direct') return;
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
       const source = ctx.createMediaElementSource(audio);
@@ -197,69 +373,27 @@ export function AudioEngine() {
       audioRef.current.volume = muted ? 0 : volume;
       audioRef.current.muted = muted;
     }
-    if (ytPlayerRef.current) {
+    if (ytPlayerRef.current && ytPlayerReadyRef.current) {
       ytPlayerRef.current.setVolume(Math.round(volume * 100));
       if (muted) ytPlayerRef.current.mute();
       else ytPlayerRef.current.unMute();
     }
   }, [volume, muted]);
 
-  // YouTube IFrame Player fallback when streamMode === 'iframe'
-  useEffect(() => {
-    if (streamMode !== 'iframe' || !currentTrack) return;
-
-    const initOrLoad = () => {
-      if (ytPlayerRef.current) {
-        ytPlayerRef.current.loadVideoById(currentTrack.id);
-        return;
-      }
-      if (!ytContainerRef.current || !window.YT?.Player) return;
-      ytPlayerRef.current = new window.YT.Player(ytContainerRef.current, {
-        videoId: currentTrack.id,
-        playerVars: { autoplay: 1, controls: 0, disablekb: 1, rel: 0 },
-        events: {
-          onReady: (e) => {
-            e.target.setVolume(Math.round(volume * 100));
-            if (isPlaying) e.target.playVideo();
-          },
-          onStateChange: (e) => {
-            if (e.data === 0) {
-              void nextTrack({ auto: true });
-            } else if (e.data === 1) {
-              const d = e.target.getDuration();
-              if (d > 0) setDuration(d);
-              setPlaying(true);
-            } else if (e.data === 2) {
-              setPlaying(false);
-            }
-          },
-        },
-      });
-    };
-
-    if (window.YT?.Player) {
-      initOrLoad();
-    } else {
-      const existingScript = document.querySelector('script[src*="youtube.com/iframe_api"]');
-      if (!existingScript) {
-        const tag = document.createElement('script');
-        tag.src = 'https://www.youtube.com/iframe_api';
-        document.body.appendChild(tag);
-      }
-      window.onYouTubeIframeAPIReady = initOrLoad;
-    }
-  }, [streamMode, currentTrack?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Poll YouTube IFrame progress & check SponsorBlock
+  // Poll YouTube IFrame progress every 500ms while playing & check SponsorBlock
   useEffect(() => {
     if (streamMode !== 'iframe' || !isPlaying) return;
     const id = window.setInterval(() => {
       const p = ytPlayerRef.current;
-      if (!p) return;
+      if (!p || !ytPlayerReadyRef.current) return;
       const t = p.getCurrentTime();
       if (Number.isFinite(t)) {
         setTime(t, 500);
         checkSponsorSkip(t);
+      }
+      const d = p.getDuration();
+      if (Number.isFinite(d) && d > 0 && usePlayerStore.getState().duration <= 0) {
+        setDuration(d);
       }
     }, 500);
     return () => window.clearInterval(id);
@@ -290,7 +424,7 @@ export function AudioEngine() {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentTrack.title,
       artist: formatArtists(currentTrack.artists),
-      album: currentTrack.album?.name ?? 'Echo Music',
+      album: currentTrack.album?.name ?? 'Auralis',
       artwork: art ? [{ src: art, sizes: '512x512', type: 'image/jpeg' }] : [],
     });
 
@@ -395,7 +529,7 @@ export function AudioEngine() {
         }}
         className="hidden"
       />
-      {/* Hidden YouTube IFrame container used only when STREAM_MODE=iframe */}
+      {/* Pre-mounted hidden reusable YouTube IFrame container */}
       <div
         aria-hidden="true"
         className="fixed -left-[9999px] -top-[9999px] h-[200px] w-[200px] opacity-0 pointer-events-none"

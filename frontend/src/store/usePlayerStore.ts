@@ -19,9 +19,15 @@ import {
   type SongItem,
   type SponsorBlockSegment,
 } from '@/lib/types';
+import { useOfflineStore } from './useOfflineStore';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 export type RightDrawerTab = 'queue' | 'lyrics' | null;
+
+const YOUTUBE_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+export function isValidYoutubeVideoId(id?: string | null): boolean {
+  return Boolean(id && YOUTUBE_VIDEO_ID_RE.test(id));
+}
 
 // High-frequency live energy reader exposed without causing React state re-renders
 let audioEnergySampler: (() => number) | null = null;
@@ -32,10 +38,22 @@ export function sampleAudioEnergy(): number {
   return audioEnergySampler ? audioEnergySampler() : 0;
 }
 
-// Seek imperative callback registered by AudioEngine
+// Imperative callbacks registered by AudioEngine
 let seekHandler: ((timeSec: number) => void) | null = null;
 export function registerSeekHandler(handler: ((timeSec: number) => void) | null): void {
   seekHandler = handler;
+}
+
+let playbackHandler: { play: () => void; pause: () => void } | null = null;
+export function registerPlaybackHandler(
+  handler: { play: () => void; pause: () => void } | null,
+): void {
+  playbackHandler = handler;
+}
+
+let iframeLoadHandler: ((videoId: string) => void) | null = null;
+export function registerIframeLoadHandler(handler: ((videoId: string) => void) | null): void {
+  iframeLoadHandler = handler;
 }
 
 interface PlayerState {
@@ -181,11 +199,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     const initialMood = classifyTrackMood(song, null);
     const artUrl = upgradeThumbnail(song.thumbnail, 544);
+    const hasOffline = useOfflineStore.getState().downloadedIds.has(song.id);
+    const hasValidYtId = isValidYoutubeVideoId(song.id);
+
+    // Fast path: if not cached offline and has an 11-char YouTube ID, enter iframe mode immediately
+    // with zero blocking round-trip to Render /api/stream.
+    const immediateIframe = !hasOffline && hasValidYtId;
 
     set({
       queue: nextQueue,
       currentIndex: nextIndex,
       currentTrack: song,
+      streamMode: immediateIframe ? 'iframe' : get().streamMode,
+      streamUrl: immediateIframe ? null : get().streamUrl,
       isLoading: true,
       isPlaying: true,
       currentTime: 0,
@@ -197,40 +223,47 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       detectedMood: initialMood,
     });
 
-    // Check IndexedDB offline cache before streaming over network
-    const offlineCached = await getOfflineTrack(song.id).catch(() => null);
-    if (get().currentTrack?.id !== song.id) return;
-
-    if (offlineCached) {
-      const objectUrl = URL.createObjectURL(offlineCached.blob);
-      set({
-        streamMode: 'direct',
-        streamUrl: objectUrl,
-        isLoading: false,
-        duration:
-          offlineCached.durationMs > 0
-            ? Math.round(offlineCached.durationMs / 1000)
-            : get().duration,
-      });
+    if (immediateIframe) {
+      iframeLoadHandler?.(song.id);
     } else {
-      // Determine backend stream mode cleanly
-      api
-        .resolveStream(song.id)
-        .then((res) => {
-          if (get().currentTrack?.id !== song.id) return;
-          set({
-            streamMode: res.mode,
-            streamUrl: res.mode === 'direct' ? api.streamUrl(song.id) : null,
-            duration:
-              res.metadata?.durationSeconds && res.metadata.durationSeconds > 0
-                ? res.metadata.durationSeconds
-                : get().duration,
-          });
-        })
-        .catch(() => {
-          if (get().currentTrack?.id !== song.id) return;
-          set({ streamMode: 'direct', streamUrl: api.streamUrl(song.id) });
+      // Check IndexedDB offline cache before streaming over network
+      const offlineCached = await getOfflineTrack(song.id).catch(() => null);
+      if (get().currentTrack?.id !== song.id) return;
+
+      if (offlineCached) {
+        const objectUrl = URL.createObjectURL(offlineCached.blob);
+        set({
+          streamMode: 'direct',
+          streamUrl: objectUrl,
+          isLoading: false,
+          duration:
+            offlineCached.durationMs > 0
+              ? Math.round(offlineCached.durationMs / 1000)
+              : get().duration,
         });
+      } else {
+        // Fallback backend stream resolution only for non-YouTube IDs
+        api
+          .resolveStream(song.id)
+          .then((res) => {
+            if (get().currentTrack?.id !== song.id) return;
+            set({
+              streamMode: res.mode,
+              streamUrl: res.mode === 'direct' ? api.streamUrl(song.id) : null,
+              duration:
+                res.metadata?.durationSeconds && res.metadata.durationSeconds > 0
+                  ? res.metadata.durationSeconds
+                  : get().duration,
+            });
+            if (res.mode === 'iframe') {
+              iframeLoadHandler?.(song.id);
+            }
+          })
+          .catch(() => {
+            if (get().currentTrack?.id !== song.id) return;
+            set({ streamMode: 'direct', streamUrl: api.streamUrl(song.id) });
+          });
+      }
     }
 
     // Extract dynamic Cover Art Palette for Adaptive mode
@@ -304,8 +337,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  togglePlay: () => set((s) => ({ isPlaying: !s.isPlaying })),
-  setPlaying: (playing) => set({ isPlaying: playing }),
+  togglePlay: () => {
+    const next = !get().isPlaying;
+    set({ isPlaying: next, isLoading: false });
+    if (next) {
+      playbackHandler?.play();
+    } else {
+      playbackHandler?.pause();
+    }
+  },
+  setPlaying: (playing) => {
+    set({ isPlaying: playing });
+    if (playing) {
+      playbackHandler?.play();
+    } else {
+      playbackHandler?.pause();
+    }
+  },
 
   nextTrack: async (options) => {
     const state = get();

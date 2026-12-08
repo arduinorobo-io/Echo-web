@@ -106,6 +106,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const unsubAuth = initAuth();
     const unsubPwa = initPwa();
     void refreshOffline();
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '');
+    if (apiUrl) {
+      void fetch(`${apiUrl}/api/home`).catch(() => {});
+    }
     return () => {
       unsubAuth();
       unsubPwa();
