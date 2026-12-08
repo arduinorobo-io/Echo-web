@@ -1,7 +1,10 @@
 import cors from '@fastify/cors';
 import Fastify from 'fastify';
 import { config } from './config.js';
+import { registerFeedbackRoutes } from './routes/feedbackRoutes.js';
+import { registerLibraryRoutes } from './routes/libraryRoutes.js';
 import { registerMediaMetaRoutes } from './routes/mediaMetaRoutes.js';
+import { registerRecommendationRoutes } from './routes/recommendationRoutes.js';
 import { registerSpotifyRoutes } from './routes/spotifyRoutes.js';
 import { registerYoutubeRoutes } from './routes/youtubeRoutes.js';
 
@@ -27,6 +30,9 @@ async function buildServer() {
   await registerYoutubeRoutes(app);
   await registerSpotifyRoutes(app);
   await registerMediaMetaRoutes(app);
+  await registerRecommendationRoutes(app);
+  await registerLibraryRoutes(app);
+  await registerFeedbackRoutes(app);
 
   return app;
 }

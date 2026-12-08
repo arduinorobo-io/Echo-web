@@ -81,7 +81,12 @@ export function getPgPool(): Pool | null {
   return pgPool;
 }
 
-export async function getAuthUserId(authHeader?: string): Promise<string | null> {
+export interface AuthUser {
+  id: string;
+  email: string | null;
+}
+
+export async function getAuthUser(authHeader?: string): Promise<AuthUser | null> {
   if (!authHeader?.startsWith('Bearer ')) return null;
   const jwt = authHeader.slice('Bearer '.length).trim();
   if (!jwt) return null;
@@ -90,10 +95,18 @@ export async function getAuthUserId(authHeader?: string): Promise<string | null>
   try {
     const { data, error } = await supabase.auth.getUser(jwt);
     if (error || !data.user) return null;
-    return data.user.id;
+    return {
+      id: data.user.id,
+      email: data.user.email ?? null,
+    };
   } catch {
     return null;
   }
+}
+
+export async function getAuthUserId(authHeader?: string): Promise<string | null> {
+  const user = await getAuthUser(authHeader);
+  return user?.id ?? null;
 }
 
 export async function upsertSong(song: SongRow): Promise<void> {

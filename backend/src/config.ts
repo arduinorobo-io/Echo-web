@@ -19,5 +19,8 @@ export const config = {
   supabaseJwksUrl: process.env.SUPABASE_JWKS_URL ?? '',
   databaseUrl: process.env.DATABASE_URL ?? '',
   directUrl: process.env.DIRECT_URL ?? '',
+  geminiApiKey: process.env.GEMINI_API_KEY ?? '',
+  lastFmApiKey: process.env.LASTFM_API_KEY ?? '',
+  adminEmail: process.env.ADMIN_EMAIL ?? '',
   assetsDir: path.join(backendRoot, 'assets'),
 } as const;
