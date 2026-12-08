@@ -54,7 +54,7 @@ export function PlayerBar() {
   const isLiked = currentTrack ? likedIds.has(currentTrack.id) : false;
 
   return (
-    <footer className="relative z-30 border-t border-white/10 bg-[#0b0b11]/75 px-4 py-2.5 backdrop-blur-2xl">
+    <footer className="relative z-30 hidden border-t border-white/10 bg-[#0b0b11]/75 px-4 py-2.5 backdrop-blur-2xl md:block">
       <div className="mx-auto flex items-center justify-between gap-4">
         {/* Left: Current Track */}
         <div className="flex min-w-0 w-[28%] items-center gap-3">

@@ -1,10 +1,10 @@
+import './globals.css';
 import type { Metadata, Viewport } from 'next';
 import { AppShell } from '@/components/AppShell';
 import { APP_NAME, APP_TAGLINE } from '@/config/brand';
-import './globals.css';
 
 export const metadata: Metadata = {
-  title: `${APP_NAME} — Feel Every Note`,
+  title: `${APP_NAME} — ${APP_TAGLINE}`,
   description: APP_TAGLINE,
   manifest: '/manifest.webmanifest',
   icons: {

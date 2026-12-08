@@ -13,9 +13,12 @@ import {
   MessageSquarePlus,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
+  Play,
   Search,
   Settings,
   ShieldCheck,
+  SkipForward,
   User,
   Wand2,
 } from 'lucide-react';
@@ -29,6 +32,7 @@ import {
   DEVELOPER_NAME,
 } from '@/config/brand';
 import { api } from '@/lib/api';
+import { formatArtists, upgradeThumbnail } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { useOfflineStore } from '@/store/useOfflineStore';
@@ -37,11 +41,20 @@ import { usePwaStore } from '@/store/usePwaStore';
 import { AmbientMoodCanvas } from './AmbientMoodCanvas';
 import { AudioEngine } from './AudioEngine';
 import { BrandLogo } from './BrandLogo';
+import { HeartBurstButton } from './HeartBurstButton';
 import { AuthModal, CommandPaletteModal, FeedbackModal } from './Modals';
 import { MoodPill } from './MoodPill';
 import { NowPlayingCinema } from './NowPlayingCinema';
 import { PlayerBar } from './PlayerBar';
 import { RightDrawer } from './RightDrawer';
+
+const MOBILE_NAV_ITEMS = [
+  { href: '/', label: 'Home', icon: Home },
+  { href: '/explore', label: 'Explore', icon: Compass },
+  { href: '/search', label: 'Search', icon: Search },
+  { href: '/flow', label: 'Flow', icon: Flame },
+  { href: '/library', label: 'Library', icon: Library },
+];
 
 const SIDEBAR_ITEMS = [
   { href: '/', label: 'Home', icon: Home },
@@ -78,6 +91,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const sidebarCollapsed = usePlayerStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = usePlayerStore((s) => s.setSidebarCollapsed);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const currentTime = usePlayerStore((s) => s.currentTime);
+  const duration = usePlayerStore((s) => s.duration);
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const nextTrack = usePlayerStore((s) => s.nextTrack);
+  const setFullscreen = usePlayerStore((s) => s.setFullscreen);
+
+  const likedIds = useLibraryStore((s) => s.likedIds);
+  const toggleLike = useLibraryStore((s) => s.toggleLike);
 
   useEffect(() => {
     const unsubAuth = initAuth();
@@ -293,14 +316,121 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </header>
 
           {/* Page Viewport */}
-          <main className="flex-1 overflow-y-auto px-6 py-6 sm:px-8">{children}</main>
+          <main className="flex-1 overflow-y-auto px-4 pt-5 pb-40 sm:px-8 md:py-6">
+            {children}
+          </main>
         </div>
 
         {/* Collapsible Right Drawer (Queue + Synced Lyrics) */}
         <RightDrawer />
       </div>
 
-      {/* Bottom Persistent Player Bar */}
+      {/* Floating Mobile Mini-Player (< md) */}
+      {currentTrack && (
+        <div className="fixed inset-x-3 bottom-[4.65rem] z-30 md:hidden">
+          <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-[#101118]/85 px-3 py-2 shadow-2xl backdrop-blur-2xl">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setFullscreen(true)}
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              >
+                <img
+                  src={upgradeThumbnail(currentTrack.thumbnail, 120)}
+                  alt={currentTrack.title}
+                  className="h-10 w-10 shrink-0 rounded-xl bg-white/10 object-cover"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-semibold text-white">
+                    {currentTrack.title}
+                  </div>
+                  <div className="truncate text-[11px] text-white/55">
+                    {formatArtists(currentTrack.artists)}
+                  </div>
+                </div>
+              </button>
+
+              <HeartBurstButton
+                liked={likedIds.has(currentTrack.id)}
+                accentColor={accentColor}
+                size={16}
+                onClick={() => void toggleLike(currentTrack)}
+              />
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label="Play or Pause"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-black"
+              >
+                {isPlaying ? (
+                  <Pause size={15} fill="currentColor" />
+                ) : (
+                  <Play size={15} fill="currentColor" className="ml-0.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void nextTrack()}
+                aria-label="Next Track"
+                className="p-1.5 text-white/80"
+              >
+                <SkipForward size={16} fill="currentColor" />
+              </button>
+            </div>
+            {/* Thin live progress bar */}
+            <div className="mt-1.5 h-[2px] w-full overflow-hidden rounded-full bg-white/15">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${
+                    (duration || currentTrack.duration || 0) > 0
+                      ? Math.min(100, (currentTime / (duration || currentTrack.duration || 1)) * 100)
+                      : 0
+                  }%`,
+                  backgroundColor: accentColor,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation Bar (< md) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-white/10 bg-[#0b0b11]/85 px-2 backdrop-blur-2xl md:hidden"
+      >
+        {MOBILE_NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive =
+            item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`relative flex flex-col items-center gap-1 rounded-2xl px-3 py-1.5 text-[10px] font-medium transition ${
+                isActive ? 'text-white' : 'text-white/55'
+              }`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="mobile-nav-pill"
+                  transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+                  className="absolute inset-0 rounded-2xl bg-white/[0.09]"
+                />
+              )}
+              <Icon
+                size={18}
+                className="relative z-10"
+                style={isActive ? { color: accentColor } : undefined}
+              />
+              <span className="relative z-10">{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
+      {/* Bottom Persistent Player Bar (Desktop >= md) */}
       <PlayerBar />
 
       {/* Overlays */}
