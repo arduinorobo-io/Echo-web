@@ -46,6 +46,7 @@ import { usePwaStore } from '@/store/usePwaStore';
 import { AmbientMeshLayer } from './AmbientMeshLayer';
 import { AmbientMoodCanvas } from './AmbientMoodCanvas';
 import { AudioEngine } from './AudioEngine';
+import { AuralisIntroSplash } from './AuralisIntroSplash';
 import { BrandLogo } from './BrandLogo';
 import { DashboardThemeSync } from './DashboardThemeSync';
 import { HandoffBanner } from './HandoffBanner';
@@ -161,6 +162,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#09090d] text-white selection:bg-white/25">
+      <AuralisIntroSplash />
       <DashboardThemeSync />
       <AmbientMoodCanvas />
       <AmbientMeshLayer variant="workspace" />

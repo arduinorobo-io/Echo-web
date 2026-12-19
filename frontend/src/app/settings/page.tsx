@@ -5,7 +5,9 @@ import {
   ExternalLink,
   HardDrive,
   Mail,
+  RotateCcw,
   Settings as SettingsIcon,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -20,6 +22,7 @@ import { api } from '@/lib/api';
 import { MOOD_THEMES } from '@/lib/moodEngine';
 import type { AnimationIntensity, MoodType } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useDashboardStore } from '@/store/useDashboardStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { useOfflineStore } from '@/store/useOfflineStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
@@ -36,6 +39,10 @@ export default function SettingsPage() {
   const setAnimationIntensity = usePlayerStore((s) => s.setAnimationIntensity);
   const sponsorBlockEnabled = usePlayerStore((s) => s.sponsorBlockEnabled);
   const setSponsorBlockEnabled = usePlayerStore((s) => s.setSponsorBlockEnabled);
+
+  const introEnabled = useDashboardStore((s) => s.introEnabled);
+  const setIntroEnabled = useDashboardStore((s) => s.setIntroEnabled);
+  const triggerReplayIntro = useDashboardStore((s) => s.triggerReplayIntro);
 
   const [lastFmInput, setLastFmInput] = useState(preferences.lastfm_username ?? '');
   const [backendMode, setBackendMode] = useState<'direct' | 'iframe' | 'unknown'>('unknown');
@@ -135,6 +142,45 @@ export default function SettingsPage() {
                 {level}
               </button>
             ))}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+            <div>
+              <div className="flex items-center gap-1.5 text-sm font-medium text-white">
+                <Sparkles size={14} className="text-sky-400" />
+                <span>Intro Animation</span>
+              </div>
+              <div className="text-xs text-white/50">
+                Play the 3-second kinetic Auralis audio launch splash on fresh app open
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={triggerReplayIntro}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-white/15"
+              >
+                <RotateCcw size={12} />
+                <span>Replay Intro</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIntroEnabled(!introEnabled);
+                  flashSaved();
+                }}
+                aria-label="Toggle Intro Animation"
+                className={`h-6 w-11 rounded-full p-0.5 transition ${
+                  introEnabled ? 'bg-emerald-400' : 'bg-white/20'
+                }`}
+              >
+                <span
+                  className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    introEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         </div>
       </section>

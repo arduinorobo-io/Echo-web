@@ -140,6 +140,7 @@ export default function HomePage() {
   const setIconScale = useDashboardStore((s) => s.setIconScale);
   const setTabSize = useDashboardStore((s) => s.setTabSize);
   const setCardScale = useDashboardStore((s) => s.setCardScale);
+  const triggerReplayIntro = useDashboardStore((s) => s.triggerReplayIntro);
   const setActiveMoodChip = useDashboardStore((s) => s.setActiveMoodChip);
   const resetDashboard = useDashboardStore((s) => s.resetDashboard);
 
@@ -974,6 +975,16 @@ export default function HomePage() {
                 }`}
               >
                 <span>Ambient Mesh: {ambientMeshEnabled ? 'On' : 'Off'}</span>
+              </button>
+
+              {/* Replay Intro Splash */}
+              <button
+                type="button"
+                onClick={triggerReplayIntro}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[11px] font-semibold text-white/85 transition hover:bg-white/15 hover:text-white"
+              >
+                <Sparkles size={12} style={{ color: accentColor }} />
+                <span>Replay Intro</span>
               </button>
             </div>
 

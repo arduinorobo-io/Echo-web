@@ -129,6 +129,7 @@ export const QUICK_MOOD_CHIPS: Array<{
 ];
 
 const STORAGE_KEY = 'auralis_dashboard_prefs_v1';
+export const INTRO_ENABLED_KEY = 'auralis_intro_enabled_v1';
 
 interface PersistedDashboardConfig {
   sections: DashboardSectionConfig[];
@@ -138,6 +139,7 @@ interface PersistedDashboardConfig {
   iconScale: number;
   tabSize: TabSizePreset;
   cardScale: CardScalePreset;
+  introEnabled: boolean;
 }
 
 function clampIconScale(raw?: unknown): number {
@@ -199,6 +201,7 @@ function saveToLocal(cfg: PersistedDashboardConfig): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+    window.localStorage.setItem(INTRO_ENABLED_KEY, cfg.introEnabled ? '1' : '0');
   } catch {
     // Ignore storage quota errors
   }
@@ -232,6 +235,8 @@ interface DashboardState {
   iconScale: number;
   tabSize: TabSizePreset;
   cardScale: CardScalePreset;
+  introEnabled: boolean;
+  introReplayToken: number;
 
   hydrateFromStorage: () => void;
   applyRemotePreferences: (musicFlowPrefs?: Record<string, unknown> | null) => void;
@@ -246,6 +251,8 @@ interface DashboardState {
   setIconScale: (scale: number) => void;
   setTabSize: (size: TabSizePreset) => void;
   setCardScale: (size: CardScalePreset) => void;
+  setIntroEnabled: (enabled: boolean) => void;
+  triggerReplayIntro: () => void;
   setActiveMoodChip: (chip: QuickMoodChipId) => void;
   resetDashboard: () => void;
 }
@@ -259,6 +266,7 @@ function persistSnapshot(get: () => DashboardState): void {
     iconScale: get().iconScale,
     tabSize: get().tabSize,
     cardScale: get().cardScale,
+    introEnabled: get().introEnabled,
   };
   saveToLocal(snapshot);
   void syncToSupabasePrefs(snapshot);
@@ -275,13 +283,24 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   iconScale: 1.0,
   tabSize: 'md',
   cardScale: 'md',
+  introEnabled: true,
+  introReplayToken: 0,
 
   hydrateFromStorage: () => {
     if (typeof window === 'undefined' || get().hydrated) return;
     try {
+      const dedicatedIntro = window.localStorage.getItem(INTRO_ENABLED_KEY);
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedDashboardConfig>;
+        const introVal =
+          dedicatedIntro === '0'
+            ? false
+            : dedicatedIntro === '1'
+              ? true
+              : typeof parsed.introEnabled === 'boolean'
+                ? parsed.introEnabled
+                : true;
         set({
           hydrated: true,
           sections: mergeWithDefaultSections(parsed.sections),
@@ -300,7 +319,12 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
           iconScale: parsed.iconScale !== undefined ? clampIconScale(parsed.iconScale) : 1.0,
           tabSize: normalizeTabSize(parsed.tabSize, 'md'),
           cardScale: normalizeCardScale(parsed.cardScale, 'md'),
+          introEnabled: introVal,
         });
+        return;
+      }
+      if (dedicatedIntro === '0' || dedicatedIntro === '1') {
+        set({ hydrated: true, introEnabled: dedicatedIntro === '1' });
         return;
       }
     } catch {
@@ -335,6 +359,8 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         remote.iconScale !== undefined ? clampIconScale(remote.iconScale) : get().iconScale,
       tabSize: normalizeTabSize(remote.tabSize, get().tabSize),
       cardScale: normalizeCardScale(remote.cardScale, get().cardScale),
+      introEnabled:
+        typeof remote.introEnabled === 'boolean' ? remote.introEnabled : get().introEnabled,
     };
     set(nextCfg);
     saveToLocal(nextCfg);
@@ -418,6 +444,14 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     persistSnapshot(get);
   },
 
+  setIntroEnabled: (introEnabled) => {
+    set({ introEnabled });
+    persistSnapshot(get);
+  },
+
+  triggerReplayIntro: () =>
+    set((s) => ({ introReplayToken: s.introReplayToken + 1 })),
+
   setActiveMoodChip: (activeMoodChip) => set({ activeMoodChip }),
 
   resetDashboard: () => {
@@ -429,6 +463,7 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       iconScale: 1.0,
       tabSize: 'md',
       cardScale: 'md',
+      introEnabled: true,
     };
     set(defaults);
     persistSnapshot(get);
