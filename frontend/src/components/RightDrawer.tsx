@@ -1,12 +1,30 @@
 'use client';
 
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowDown, ArrowUp, GripVertical, ListMusic, Mic2, Trash2, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  GripVertical,
+  Image as ImageIcon,
+  Languages,
+  ListMusic,
+  Loader2,
+  Mic2,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatArtists, upgradeThumbnail } from '@/lib/types';
+import { api } from '@/lib/api';
+import { formatArtists, type LyricsTranslationResult, upgradeThumbnail } from '@/lib/types';
 import { usePlayerStore } from '@/store/usePlayerStore';
+import { LyricCardModal } from './LyricCardModal';
 import { SongActionMenu } from './SongActionMenu';
 import { ActiveWaveBars } from './SongRow';
+
+type LyricsLangMode = 'Original' | 'English' | 'Hinglish';
 
 export function RightDrawer() {
   const rightDrawerTab = usePlayerStore((s) => s.rightDrawerTab);
@@ -28,6 +46,207 @@ export function RightDrawer() {
 
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+
+  const [targetLang, setTargetLang] = useState<LyricsLangMode>('Original');
+  const [translationCache, setTranslationCache] = useState<Record<string, LyricsTranslationResult>>({});
+  const [translating, setTranslating] = useState(false);
+  const [translateError, setTranslateError] = useState<string | null>(null);
+  const [meaningOpen, setMeaningOpen] = useState(false);
+
+  // Share Lyric Card mode (select 2-4 lyric lines)
+  const [cardSelectMode, setCardSelectMode] = useState(false);
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
+  const [cardModalOpen, setCardModalOpen] = useState(false);
+
+  const activeTranslation =
+    targetLang !== 'Original' && currentTrack
+      ? translationCache[`${currentTrack.id}:${targetLang}`] ?? null
+      : null;
+  const latestMeaning =
+    (currentTrack &&
+      (translationCache[`${currentTrack.id}:English`]?.meaning ||
+        translationCache[`${currentTrack.id}:Hinglish`]?.meaning)) ||
+    null;
+
+  useEffect(() => {
+    setTargetLang('Original');
+    setMeaningOpen(false);
+    setTranslateError(null);
+    setCardSelectMode(false);
+    setSelectedIndices([]);
+    setCardModalOpen(false);
+  }, [currentTrack?.id]);
+
+  const rawLines = useMemo(() => {
+    if (!lyrics) return [];
+    if (lyrics.synced && lyrics.lines.length > 0) {
+      return lyrics.lines.map((l) => l.text || '');
+    }
+    if (lyrics.plainLyrics) {
+      return lyrics.plainLyrics.split(/\r?\n/);
+    }
+    return [];
+  }, [lyrics]);
+
+  const requestTranslation = async (lang: 'English' | 'Hinglish', openMeaning = false) => {
+    if (!currentTrack || rawLines.length === 0) return;
+    const key = `${currentTrack.id}:${lang}`;
+    if (translationCache[key]) {
+      if (openMeaning) setMeaningOpen((v) => !v);
+      return;
+    }
+    setTranslating(true);
+    setTranslateError(null);
+    try {
+      const res = await api.translateLyrics({
+        videoId: currentTrack.id,
+        lyrics: rawLines,
+        title: currentTrack.title,
+        artist: formatArtists(currentTrack.artists),
+        targetLanguage: lang,
+      });
+      setTranslationCache((prev) => ({ ...prev, [key]: res }));
+      if (openMeaning) setMeaningOpen(true);
+    } catch (err) {
+      setTranslateError(
+        err instanceof Error ? err.message : 'Translation temporarily unavailable'
+      );
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const handleSelectLanguage = (mode: LyricsLangMode) => {
+    setTargetLang(mode);
+    setTranslateError(null);
+    if (mode !== 'Original') {
+      void requestTranslation(mode);
+    }
+  };
+
+  const handleToggleMeaning = () => {
+    if (latestMeaning) {
+      setMeaningOpen((v) => !v);
+      return;
+    }
+    const preferred = targetLang === 'Original' ? 'English' : targetLang;
+    void requestTranslation(preferred, true);
+  };
+
+  const toggleLineSelection = (idx: number) => {
+    setSelectedIndices((prev) => {
+      if (prev.includes(idx)) {
+        return prev.filter((i) => i !== idx);
+      }
+      if (prev.length >= 4) {
+        return [...prev.slice(1), idx].sort((a, b) => a - b);
+      }
+      return [...prev, idx].sort((a, b) => a - b);
+    });
+  };
+
+  const displayLinesForCard = useMemo(() => {
+    if (selectedIndices.length === 0) return [];
+    const sorted = [...selectedIndices].sort((a, b) => a - b);
+    return sorted
+      .map((i) => {
+        if (targetLang !== 'Original' && activeTranslation?.translatedLines?.[i]) {
+          return activeTranslation.translatedLines[i];
+        }
+        return rawLines[i] ?? '';
+      })
+      .filter((l) => l.trim().length > 0);
+  }, [selectedIndices, targetLang, activeTranslation, rawLines]);
+
+  const renderAiLyricsBar = () => (
+    <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 text-[11px] font-medium text-white/65">
+          <Languages size={13} style={{ color: accentColor }} />
+          <span>Translate</span>
+        </div>
+        <div className="inline-flex rounded-full bg-white/[0.06] p-0.5 text-[11px]">
+          {(['Original', 'English', 'Hinglish'] as LyricsLangMode[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => handleSelectLanguage(mode)}
+              className={`rounded-full px-2.5 py-0.5 font-medium transition ${
+                targetLang === mode
+                  ? 'bg-white text-black'
+                  : 'text-white/65 hover:text-white'
+              }`}
+            >
+              {mode}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          onClick={handleToggleMeaning}
+          disabled={translating}
+          className="flex flex-1 items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-white/80 transition hover:bg-white/[0.08] disabled:opacity-60"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Sparkles size={12} style={{ color: accentColor }} />
+            <span>Song Meaning</span>
+          </span>
+          {translating ? (
+            <Loader2 size={12} className="animate-spin text-white/60" />
+          ) : (
+            <ChevronDown
+              size={13}
+              className={`text-white/50 transition-transform ${meaningOpen ? 'rotate-180' : ''}`}
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setCardSelectMode((v) => !v);
+            setSelectedIndices([]);
+          }}
+          className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition ${
+            cardSelectMode
+              ? 'border-white/35 bg-white text-black'
+              : 'border-white/10 bg-white/[0.04] text-white/80 hover:bg-white/[0.08]'
+          }`}
+          title="Select 2-4 lines to create a shareable Lyric Card PNG"
+        >
+          <ImageIcon size={12} />
+          <span>{cardSelectMode ? 'Cancel' : 'Share Lyric Card'}</span>
+        </button>
+      </div>
+
+      {cardSelectMode && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-white/15 bg-black/35 px-2.5 py-2 text-[11px]">
+          <span className="text-white/75">
+            Tap 2–4 lines ({selectedIndices.length}/4 selected)
+          </span>
+          <button
+            type="button"
+            disabled={selectedIndices.length < 1}
+            onClick={() => setCardModalOpen(true)}
+            className="rounded-full px-3 py-1 text-[11px] font-semibold text-black disabled:opacity-40"
+            style={{ backgroundColor: accentColor }}
+          >
+            Create Card
+          </button>
+        </div>
+      )}
+
+      {meaningOpen && latestMeaning && (
+        <div className="rounded-xl bg-black/30 px-2.5 py-2 text-xs leading-relaxed text-white/80">
+          {latestMeaning}
+        </div>
+      )}
+      {translateError && <p className="text-[11px] text-rose-300">{translateError}</p>}
+    </div>
+  );
 
   const activeLyricIndex = useMemo(() => {
     if (!lyrics?.synced || lyrics.lines.length === 0) return -1;
@@ -56,8 +275,9 @@ export function RightDrawer() {
   }, [queue, currentIndex]);
 
   return (
-    <AnimatePresence>
-      {rightDrawerTab !== null && (
+    <>
+      <AnimatePresence>
+        {rightDrawerTab !== null && (
         <motion.aside
           initial={{ width: 0, opacity: 0 }}
           animate={{ width: 340, opacity: 1 }}
@@ -123,27 +343,39 @@ export function RightDrawer() {
                 </div>
               ) : lyrics && lyrics.synced && lyrics.lines.length > 0 ? (
                 <div className="space-y-3 pb-16">
-                  <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-white/35">
+                  {renderAiLyricsBar()}
+
+                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-white/35">
                     Synced Lyrics • {lyrics.provider}
+                    {targetLang !== 'Original' ? ` • ${targetLang}` : ''}
                   </div>
                   {lyrics.lines.map((line, idx) => {
                     const isActive = idx === activeLyricIndex;
                     const isPast = idx < activeLyricIndex;
+                    const isSelected = selectedIndices.includes(idx);
+                    const translatedLine =
+                      activeTranslation?.translatedLines?.[idx] ?? '';
                     return (
                       <button
                         key={`${line.timeMs}-${idx}`}
-                        ref={isActive ? activeLineRef : undefined}
+                        ref={isActive && !cardSelectMode ? activeLineRef : undefined}
                         type="button"
-                        onClick={() => seekTo(line.timeMs / 1000)}
-                        className={`block w-full rounded-xl px-2.5 py-1.5 text-left transition-all duration-300 ${
-                          isActive
-                            ? 'bg-white/[0.07] text-lg font-semibold leading-snug text-white'
-                            : isPast
-                              ? 'text-sm font-medium text-white/35 hover:text-white/75'
-                              : 'text-sm font-medium text-white/60 hover:text-white/95'
+                        onClick={() =>
+                          cardSelectMode
+                            ? toggleLineSelection(idx)
+                            : seekTo(line.timeMs / 1000)
+                        }
+                        className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition-all duration-300 ${
+                          isSelected
+                            ? 'bg-white/20 text-white ring-1 ring-white/40'
+                            : isActive
+                              ? 'bg-white/[0.07] text-lg font-semibold leading-snug text-white'
+                              : isPast
+                                ? 'text-sm font-medium text-white/35 hover:text-white/75'
+                                : 'text-sm font-medium text-white/60 hover:text-white/95'
                         }`}
                         style={
-                          isActive
+                          isActive && !cardSelectMode
                             ? {
                                 textShadow: `0 0 22px ${accentColor}88`,
                                 borderLeft: `2px solid ${accentColor}`,
@@ -151,22 +383,80 @@ export function RightDrawer() {
                             : undefined
                         }
                       >
-                        {line.text || '• • •'}
+                        {cardSelectMode && (
+                          <span
+                            className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                              isSelected
+                                ? 'border-white bg-white text-black'
+                                : 'border-white/30'
+                            }`}
+                          >
+                            {isSelected && <Check size={11} />}
+                          </span>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div>
+                            {targetLang !== 'Original' && translatedLine
+                              ? translatedLine
+                              : line.text || '• • •'}
+                          </div>
+                          {targetLang !== 'Original' && translatedLine && line.text && (
+                            <div className="mt-0.5 text-[11px] font-normal text-white/40">
+                              {line.text}
+                            </div>
+                          )}
+                        </div>
                       </button>
                     );
                   })}
                 </div>
               ) : lyrics?.plainLyrics ? (
-                <div className="space-y-2 pb-16">
-                  <div className="mb-3 text-[10px] font-semibold uppercase tracking-widest text-white/35">
+                <div className="space-y-3 pb-16">
+                  {renderAiLyricsBar()}
+
+                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-white/35">
                     Plain Lyrics • {lyrics.provider}
+                    {targetLang !== 'Original' ? ` • ${targetLang}` : ''}
                   </div>
                   <div className="space-y-1.5 text-sm leading-relaxed text-white/80">
-                    {lyrics.plainLyrics.split(/\r?\n/).map((line, idx) => (
-                      <p key={idx} className={line.trim() ? 'min-h-[1.2em]' : 'h-2.5'}>
-                        {line}
-                      </p>
-                    ))}
+                    {(targetLang !== 'Original' && activeTranslation?.translatedText
+                      ? activeTranslation.translatedText
+                      : lyrics.plainLyrics
+                    )
+                      .split(/\r?\n/)
+                      .map((line, idx) => {
+                        const isSelected = selectedIndices.includes(idx);
+                        if (cardSelectMode && line.trim()) {
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => toggleLineSelection(idx)}
+                              className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition ${
+                                isSelected
+                                  ? 'bg-white/20 text-white ring-1 ring-white/40'
+                                  : 'hover:bg-white/[0.06]'
+                              }`}
+                            >
+                              <span
+                                className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                  isSelected
+                                    ? 'border-white bg-white text-black'
+                                    : 'border-white/30'
+                                }`}
+                              >
+                                {isSelected && <Check size={11} />}
+                              </span>
+                              <span>{line}</span>
+                            </button>
+                          );
+                        }
+                        return (
+                          <p key={idx} className={line.trim() ? 'min-h-[1.2em]' : 'h-2.5'}>
+                            {line}
+                          </p>
+                        );
+                      })}
                   </div>
                 </div>
               ) : (
@@ -323,5 +613,20 @@ export function RightDrawer() {
         </motion.aside>
       )}
     </AnimatePresence>
+
+    {currentTrack && (
+      <LyricCardModal
+        open={cardModalOpen}
+        onClose={() => {
+          setCardModalOpen(false);
+          setCardSelectMode(false);
+          setSelectedIndices([]);
+        }}
+        track={currentTrack}
+        lines={displayLinesForCard}
+        accentColor={accentColor}
+      />
+    )}
+    </>
   );
 }

@@ -20,14 +20,19 @@ import {
   type SongItem,
   type SponsorBlockSegment,
 } from '@/lib/types';
+import { DASHBOARD_MOOD_THEMES, useDashboardStore } from './useDashboardStore';
 import { useFeedCacheStore } from './useFeedCacheStore';
 import { useOfflineStore } from './useOfflineStore';
 import { useUiStore } from './useUiStore';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 export type RightDrawerTab = 'queue' | 'lyrics' | null;
+export type PlaybackRate = 0.75 | 1 | 1.25 | 1.5;
+export type SleepTimerPreset = 'off' | '15m' | '30m' | '45m' | '60m' | 'end_of_track';
+export type CinemaViewMode = 'song' | 'video';
 
 const REPEAT_MODE_STORAGE_KEY = 'auralis_repeat_mode';
+const SPONSORBLOCK_STORAGE_KEY = 'auralis_sponsorblock_enabled';
 const YOUTUBE_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const COMPLETION_THRESHOLD_RATIO = 0.80;
 const HEARTBEAT_FLUSH_INTERVAL_MS = 25_000;
@@ -63,6 +68,11 @@ export function registerIframeLoadHandler(handler: ((videoId: string) => void) |
   iframeLoadHandler = handler;
 }
 
+let rateHandler: ((rate: PlaybackRate) => void) | null = null;
+export function registerPlaybackRateHandler(handler: ((rate: PlaybackRate) => void) | null): void {
+  rateHandler = handler;
+}
+
 interface PlayerState {
   queue: SongItem[];
   currentIndex: number;
@@ -77,14 +87,27 @@ interface PlayerState {
   muted: boolean;
   shuffle: boolean;
   repeatMode: RepeatMode;
+  playbackRate: PlaybackRate;
 
   rightDrawerTab: RightDrawerTab;
   isFullscreen: boolean;
+  cinemaViewMode: CinemaViewMode;
   sidebarCollapsed: boolean;
 
   lyrics: LyricsResult | null;
   lyricsLoading: boolean;
   sponsorSegments: SponsorBlockSegment[];
+  sponsorBlockEnabled: boolean;
+
+  // A-B Loop markers
+  abLoopA: number | null;
+  abLoopB: number | null;
+
+  // Sleep Timer
+  sleepTimerPreset: SleepTimerPreset;
+  sleepTimerEndsAt: number | null;
+  sleepTimerRemainingSec: number | null;
+  sleepTimerPreFadeVolume: number | null;
 
   detectedMood: MoodType;
   moodOverride: MoodType | null;
@@ -99,7 +122,7 @@ interface PlayerState {
 
   // Actions
   hydratePreferences: () => void;
-  playTrack: (song: SongItem, queueList?: SongItem[], index?: number) => Promise<void>;
+  playTrack: (song: SongItem, queueList?: SongItem[], index?: number, initialTimeSec?: number) => Promise<void>;
   togglePlay: () => void;
   setPlaying: (playing: boolean) => void;
   nextTrack: (options?: { auto?: boolean }) => Promise<void>;
@@ -112,10 +135,19 @@ interface PlayerState {
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   cycleRepeatMode: () => void;
+  setPlaybackRate: (rate: PlaybackRate) => void;
   setRightDrawerTab: (tab: RightDrawerTab) => void;
   toggleRightDrawer: (tab: Exclude<RightDrawerTab, null>) => void;
   setFullscreen: (open: boolean) => void;
+  setCinemaViewMode: (mode: CinemaViewMode) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
+  setSponsorBlockEnabled: (enabled: boolean) => void;
+
+  toggleAbLoop: () => void;
+  clearAbLoop: () => void;
+
+  setSleepTimer: (preset: SleepTimerPreset) => void;
+  tickSleepTimer: () => void;
 
   addToQueue: (song: SongItem) => void;
   playNext: (song: SongItem) => void;
@@ -212,14 +244,25 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   muted: false,
   shuffle: false,
   repeatMode: 'off',
+  playbackRate: 1,
 
   rightDrawerTab: 'lyrics',
   isFullscreen: false,
+  cinemaViewMode: 'song',
   sidebarCollapsed: false,
 
   lyrics: null,
   lyricsLoading: false,
   sponsorSegments: [],
+  sponsorBlockEnabled: true,
+
+  abLoopA: null,
+  abLoopB: null,
+
+  sleepTimerPreset: 'off',
+  sleepTimerEndsAt: null,
+  sleepTimerRemainingSec: null,
+  sleepTimerPreFadeVolume: null,
 
   detectedMood: 'adaptive',
   moodOverride: null,
@@ -234,9 +277,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   hydratePreferences: () => {
     if (typeof window === 'undefined') return;
     const savedRepeat = window.localStorage.getItem(REPEAT_MODE_STORAGE_KEY);
-    if (savedRepeat === 'off' || savedRepeat === 'all' || savedRepeat === 'one') {
-      set({ repeatMode: savedRepeat });
-    }
+    const savedSb = window.localStorage.getItem(SPONSORBLOCK_STORAGE_KEY);
+    set({
+      ...(savedRepeat === 'off' || savedRepeat === 'all' || savedRepeat === 'one'
+        ? { repeatMode: savedRepeat }
+        : {}),
+      ...(savedSb === 'false' ? { sponsorBlockEnabled: false } : {}),
+    });
   },
 
   flushCurrentStatsSnapshot: async (opts) => {
@@ -260,7 +307,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
   },
 
-  playTrack: async (song, queueList, index) => {
+  playTrack: async (song, queueList, index, initialTimeSec) => {
     const prev = get();
     if (prev.currentTrack) {
       if (prev.currentTrack.id === song.id && prev.trackListenedMs > 10_000) {
@@ -300,7 +347,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const artUrl = upgradeThumbnail(song.thumbnail, 544);
     const hasOffline = useOfflineStore.getState().downloadedIds.has(song.id);
     const hasValidYtId = isValidYoutubeVideoId(song.id);
-
     const immediateIframe = !hasOffline && hasValidYtId;
 
     set({
@@ -311,11 +357,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       streamUrl: immediateIframe ? null : get().streamUrl,
       isLoading: true,
       isPlaying: true,
-      currentTime: 0,
+      currentTime: initialTimeSec && initialTimeSec > 0 ? initialTimeSec : 0,
       duration: song.duration && song.duration > 0 ? song.duration : 0,
       trackListenedMs: 0,
       unflushedMs: 0,
       hasCompletedCurrentPlay: false,
+      abLoopA: null,
+      abLoopB: null,
       lyrics: null,
       lyricsLoading: true,
       sponsorSegments: [],
@@ -324,6 +372,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     if (immediateIframe) {
       iframeLoadHandler?.(song.id);
+      if (initialTimeSec && initialTimeSec > 0) {
+        window.setTimeout(() => seekHandler?.(initialTimeSec), 400);
+      }
     } else {
       const offlineCached = await getOfflineTrack(song.id).catch(() => null);
       if (get().currentTrack?.id !== song.id) return;
@@ -371,11 +422,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       });
     }
 
-    api.sponsorblock(song.id).then((segments) => {
-      if (get().currentTrack?.id === song.id) {
-        set({ sponsorSegments: segments });
-      }
-    });
+    if (get().sponsorBlockEnabled) {
+      api.sponsorblock(song.id).then((segments) => {
+        if (get().currentTrack?.id === song.id) {
+          set({ sponsorSegments: segments });
+        }
+      });
+    }
 
     api
       .lyrics({
@@ -463,6 +516,31 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const state = get();
     if (state.queue.length === 0 && !state.currentTrack) return;
 
+    // Sleep timer "End of Current Track" check
+    if (options?.auto && state.sleepTimerPreset === 'end_of_track') {
+      const restoreVol = state.sleepTimerPreFadeVolume ?? state.volume;
+      set({
+        isPlaying: false,
+        sleepTimerPreset: 'off',
+        sleepTimerEndsAt: null,
+        sleepTimerRemainingSec: null,
+        sleepTimerPreFadeVolume: null,
+        volume: restoreVol,
+      });
+      playbackHandler?.pause();
+      useUiStore.getState().showToast('Sleep timer finished — paused after track');
+      if (state.currentTrack) {
+        void postPlayStats({
+          song: state.currentTrack,
+          listenedMs: state.unflushedMs,
+          durationSec: state.duration,
+          completed: true,
+          skipped: false,
+        });
+      }
+      return;
+    }
+
     const skipped = !options?.auto;
 
     if (options?.auto && state.repeatMode === 'one' && state.currentTrack) {
@@ -511,7 +589,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       if (state.repeatMode === 'all' && state.queue.length > 0) {
         nextIdx = 0;
       } else if (state.currentTrack) {
-        // repeatMode === 'off': fetch fresh recommendations so playback can continue cleanly
         try {
           set({ isLoading: true });
           const seed = state.currentTrack;
@@ -530,7 +607,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
             return;
           }
         } catch {
-          // Fall through to stop cleanly
+          // Fall through cleanly
         }
         set({ isPlaying: false, isLoading: false });
         return;
@@ -626,13 +703,137 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   cycleRepeat: () => get().cycleRepeatMode(),
 
+  setPlaybackRate: (playbackRate) => {
+    set({ playbackRate });
+    rateHandler?.(playbackRate);
+  },
+
   setRightDrawerTab: (tab) => set({ rightDrawerTab: tab }),
   toggleRightDrawer: (tab) =>
     set((s) => ({
       rightDrawerTab: s.rightDrawerTab === tab ? null : tab,
     })),
   setFullscreen: (open) => set({ isFullscreen: open }),
+  setCinemaViewMode: (cinemaViewMode) => set({ cinemaViewMode }),
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
+
+  setSponsorBlockEnabled: (enabled) => {
+    set({ sponsorBlockEnabled: enabled, ...(!enabled ? { sponsorSegments: [] } : {}) });
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SPONSORBLOCK_STORAGE_KEY, enabled ? 'true' : 'false');
+    }
+  },
+
+  toggleAbLoop: () => {
+    const s = get();
+    if (!s.currentTrack) return;
+    if (s.abLoopA === null) {
+      set({ abLoopA: s.currentTime, abLoopB: null });
+      useUiStore.getState().showToast('Loop point A set');
+      return;
+    }
+    if (s.abLoopB === null) {
+      const a = s.abLoopA;
+      const b = s.currentTime;
+      if (Math.abs(b - a) < 0.5) {
+        useUiStore.getState().showToast('Wait at least 0.5s before setting Point B', 'error');
+        return;
+      }
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      set({ abLoopA: start, abLoopB: end });
+      seekHandler?.(start);
+      set({ currentTime: start });
+      useUiStore.getState().showToast('A–B Loop active', 'success');
+      return;
+    }
+    set({ abLoopA: null, abLoopB: null });
+    useUiStore.getState().showToast('A–B Loop cleared');
+  },
+
+  clearAbLoop: () => set({ abLoopA: null, abLoopB: null }),
+
+  setSleepTimer: (preset) => {
+    if (preset === 'off') {
+      const restore = get().sleepTimerPreFadeVolume;
+      set((s) => ({
+        sleepTimerPreset: 'off',
+        sleepTimerEndsAt: null,
+        sleepTimerRemainingSec: null,
+        sleepTimerPreFadeVolume: null,
+        ...(restore !== null ? { volume: restore } : { volume: s.volume }),
+      }));
+      useUiStore.getState().showToast('Sleep timer turned off');
+      return;
+    }
+
+    if (preset === 'end_of_track') {
+      set({
+        sleepTimerPreset: 'end_of_track',
+        sleepTimerEndsAt: null,
+        sleepTimerRemainingSec: null,
+        sleepTimerPreFadeVolume: null,
+      });
+      useUiStore.getState().showToast('Sleep timer: Pauses after current track', 'success');
+      return;
+    }
+
+    const minutes =
+      preset === '15m' ? 15 : preset === '30m' ? 30 : preset === '45m' ? 45 : 60;
+    const endsAt = Date.now() + minutes * 60_000;
+    set({
+      sleepTimerPreset: preset,
+      sleepTimerEndsAt: endsAt,
+      sleepTimerRemainingSec: minutes * 60,
+      sleepTimerPreFadeVolume: null,
+    });
+    useUiStore.getState().showToast(`Sleep timer set for ${minutes}m`, 'success');
+  },
+
+  tickSleepTimer: () => {
+    const s = get();
+    if (s.sleepTimerPreset === 'off') return;
+
+    // Fade volume gently during final 15s of End-of-Track mode
+    if (s.sleepTimerPreset === 'end_of_track') {
+      if (s.isPlaying && s.duration > 16) {
+        const remTrack = Math.max(0, s.duration - s.currentTime);
+        if (remTrack <= 15 && remTrack > 0) {
+          const baseVol = s.sleepTimerPreFadeVolume ?? (s.volume > 0 ? s.volume : 0.85);
+          if (s.sleepTimerPreFadeVolume === null) {
+            set({ sleepTimerPreFadeVolume: baseVol });
+          }
+          set({ volume: Math.max(0.02, baseVol * (remTrack / 15)) });
+        }
+      }
+      return;
+    }
+
+    if (!s.sleepTimerEndsAt) return;
+    const remainingSec = Math.max(0, Math.ceil((s.sleepTimerEndsAt - Date.now()) / 1000));
+    set({ sleepTimerRemainingSec: remainingSec });
+
+    if (remainingSec <= 15 && remainingSec > 0) {
+      const baseVol = s.sleepTimerPreFadeVolume ?? (s.volume > 0 ? s.volume : 0.85);
+      if (s.sleepTimerPreFadeVolume === null) {
+        set({ sleepTimerPreFadeVolume: baseVol });
+      }
+      set({ volume: Math.max(0.01, baseVol * (remainingSec / 15)) });
+    } else if (remainingSec <= 0) {
+      const restoreVol = s.sleepTimerPreFadeVolume ?? s.volume;
+      playbackHandler?.pause();
+      set({
+        isPlaying: false,
+        sleepTimerPreset: 'off',
+        sleepTimerEndsAt: null,
+        sleepTimerRemainingSec: null,
+        sleepTimerPreFadeVolume: null,
+        volume: restoreVol,
+      });
+      void s.flushCurrentStatsSnapshot({ skipped: false });
+      useUiStore.getState().showToast('Sleep timer complete — playback paused');
+    }
+  },
 
   addToQueue: (song) => {
     const s = get();
@@ -658,7 +859,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const nextQueue = [...s.queue];
     const currIdx = nextQueue.findIndex((q, idx) => idx === s.currentIndex && q.id === s.currentTrack?.id);
     const activeIdx = currIdx >= 0 ? currIdx : Math.max(0, s.currentIndex);
-    // Avoid immediate duplicate right at activeIdx + 1
     if (nextQueue[activeIdx + 1]?.id !== song.id) {
       nextQueue.splice(activeIdx + 1, 0, song);
     }
@@ -750,6 +950,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   getAccentColor: () => {
     const s = get();
+    const dashTheme = useDashboardStore.getState().moodTheme;
+    if (dashTheme !== 'adaptive') {
+      return DASHBOARD_MOOD_THEMES[dashTheme].accentHex;
+    }
     const mood = s.moodOverride ?? s.detectedMood;
     if (mood === 'adaptive' && s.adaptivePalette) {
       return s.adaptivePalette.accentHex;

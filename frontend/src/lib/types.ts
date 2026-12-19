@@ -140,6 +140,15 @@ export interface LyricsResult {
   cached: boolean;
 }
 
+export interface LyricsTranslationResult {
+  videoId: string | null;
+  targetLanguage: 'English' | 'Hinglish';
+  translatedLines: string[];
+  translatedText: string;
+  meaning: string;
+  cached: boolean;
+}
+
 export interface SponsorBlockSegment {
   category: string;
   start: number;
@@ -257,10 +266,13 @@ export interface StatsSummaryResult {
 
 export interface UserPlaylistRow {
   id: string;
+  user_id?: string;
   name: string;
   thumbnail_url: string | null;
   is_pinned: boolean;
   is_local: boolean;
+  is_public?: boolean;
+  is_collaborative?: boolean;
   last_update_time: string | null;
   created_at: string | null;
 }

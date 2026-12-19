@@ -106,8 +106,10 @@ export class TtlCache<V> {
 
 export const CACHE_TTL_15_MIN = 15 * 60_000;
 export const CACHE_TTL_10_MIN = 10 * 60_000;
+export const CACHE_TTL_60_MIN = 60 * 60_000;
 
 export const homeRouteCache = new TtlCache<unknown>(CACHE_TTL_15_MIN, 150);
 export const recommendationsHomeCache = new TtlCache<unknown>(CACHE_TTL_15_MIN, 200);
 export const searchRouteCache = new TtlCache<unknown>(CACHE_TTL_10_MIN, 400);
 export const lyricsMemoryCache = new TtlCache<unknown>(CACHE_TTL_10_MIN, 500);
+export const lyricsTranslateCache = new TtlCache<unknown>(CACHE_TTL_60_MIN, 300);

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { MOOD_THEMES } from '@/lib/moodEngine';
 import type { MoodType } from '@/lib/types';
+import { DASHBOARD_MOOD_THEMES, useDashboardStore } from '@/store/useDashboardStore';
 import { sampleAudioEnergy, usePlayerStore } from '@/store/usePlayerStore';
 
 interface Rgb {
@@ -179,6 +180,8 @@ export function AmbientMoodCanvas() {
   const animationIntensity = usePlayerStore((s) => s.animationIntensity);
   const adaptivePalette = usePlayerStore((s) => s.adaptivePalette);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const dashTheme = useDashboardStore((s) => s.moodTheme);
+  const ambientMeshEnabled = useDashboardStore((s) => s.ambientMeshEnabled);
 
   const effectiveMood: MoodType = moodOverride ?? detectedMood;
 
@@ -191,15 +194,30 @@ export function AmbientMoodCanvas() {
     secondary: hexToRgb(MOOD_THEMES.adaptive.secondaryHex),
     particle: hexToRgb(MOOD_THEMES.adaptive.particleColor),
     intensity: animationIntensity,
+    ambientStrength: 1,
     isPlaying,
   });
 
   useEffect(() => {
     const base = MOOD_THEMES[effectiveMood];
-    const useAdaptive = effectiveMood === 'adaptive' && adaptivePalette;
-    const stops = useAdaptive ? adaptivePalette.bgStops : base.bgStops;
-    const accent = useAdaptive ? adaptivePalette.accentHex : base.accentHex;
-    const secondary = useAdaptive ? adaptivePalette.secondaryHex : base.secondaryHex;
+    const dashPreset = DASHBOARD_MOOD_THEMES[dashTheme];
+    const overrideWithDash = dashTheme !== 'adaptive';
+    const useAdaptive = !overrideWithDash && effectiveMood === 'adaptive' && adaptivePalette;
+    const stops = overrideWithDash
+      ? dashPreset.bgStops
+      : useAdaptive
+        ? adaptivePalette.bgStops
+        : base.bgStops;
+    const accent = overrideWithDash
+      ? dashPreset.accentHex
+      : useAdaptive
+        ? adaptivePalette.accentHex
+        : base.accentHex;
+    const secondary = overrideWithDash
+      ? dashPreset.secondaryHex
+      : useAdaptive
+        ? adaptivePalette.secondaryHex
+        : base.secondaryHex;
 
     targetThemeRef.current = {
       mood: effectiveMood,
@@ -208,11 +226,12 @@ export function AmbientMoodCanvas() {
       bg2: hexToRgb(stops[2]),
       accent: hexToRgb(accent),
       secondary: hexToRgb(secondary),
-      particle: hexToRgb(useAdaptive ? adaptivePalette.accentHex : base.particleColor),
+      particle: hexToRgb(overrideWithDash ? dashPreset.accentHex : useAdaptive ? adaptivePalette.accentHex : base.particleColor),
       intensity: animationIntensity,
+      ambientStrength: ambientMeshEnabled ? dashPreset.ambientStrength : 0,
       isPlaying,
     };
-  }, [effectiveMood, adaptivePalette, animationIntensity, isPlaying]);
+  }, [effectiveMood, adaptivePalette, animationIntensity, isPlaying, dashTheme, ambientMeshEnabled]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -332,7 +351,9 @@ export function AmbientMoodCanvas() {
       const tSec = now * 0.001;
       const energyBoost =
         target.mood === 'energetic' ? smoothEnergy * 0.28 : smoothEnergy * 0.14;
-      const intensityAlpha = target.intensity === 'off' ? 0.55 : target.intensity === 'subtle' ? 0.78 : 1;
+      const intensityAlpha =
+        (target.intensity === 'off' ? 0.55 : target.intensity === 'subtle' ? 0.78 : 1) *
+        target.ambientStrength;
 
       const orb1X = width * (0.28 + Math.sin(tSec * 0.18) * 0.08);
       const orb1Y = height * (0.26 + Math.cos(tSec * 0.14) * 0.07);

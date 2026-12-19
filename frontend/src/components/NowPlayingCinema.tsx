@@ -3,10 +3,13 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
+  Film,
   ListMusic,
   Mic2,
+  Music,
   Pause,
   Play,
+  Repeat,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -15,19 +18,27 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatArtists, formatDuration, upgradeThumbnail } from '@/lib/types';
+import { useDashboardStore } from '@/store/useDashboardStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
-import { usePlayerStore } from '@/store/usePlayerStore';
+import { isValidYoutubeVideoId, usePlayerStore, type PlaybackRate } from '@/store/usePlayerStore';
+import { AmbientMeshLayer } from './AmbientMeshLayer';
 import { HeartBurstButton } from './HeartBurstButton';
 import { MoodPill } from './MoodPill';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
 import { OneUiWaveSlider } from './OneUiWaveSlider';
 import { RepeatToggleButton } from './RepeatButton';
+import { SleepTimerControl } from './SleepTimerControl';
 import { SongActionMenu } from './SongActionMenu';
+
+const PLAYBACK_RATES: PlaybackRate[] = [0.75, 1, 1.25, 1.5];
 
 export function NowPlayingCinema() {
   const isFullscreen = usePlayerStore((s) => s.isFullscreen);
   const setFullscreen = usePlayerStore((s) => s.setFullscreen);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const streamMode = usePlayerStore((s) => s.streamMode);
+  const cinemaViewMode = usePlayerStore((s) => s.cinemaViewMode);
+  const setCinemaViewMode = usePlayerStore((s) => s.setCinemaViewMode);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isLoading = usePlayerStore((s) => s.isLoading);
   const duration = usePlayerStore((s) => s.duration);
@@ -35,8 +46,14 @@ export function NowPlayingCinema() {
   const volume = usePlayerStore((s) => s.volume);
   const muted = usePlayerStore((s) => s.muted);
   const shuffle = usePlayerStore((s) => s.shuffle);
+  const playbackRate = usePlayerStore((s) => s.playbackRate);
+  const setPlaybackRate = usePlayerStore((s) => s.setPlaybackRate);
+  const abLoopA = usePlayerStore((s) => s.abLoopA);
+  const abLoopB = usePlayerStore((s) => s.abLoopB);
+  const toggleAbLoop = usePlayerStore((s) => s.toggleAbLoop);
   const lyrics = usePlayerStore((s) => s.lyrics);
   const lyricsLoading = usePlayerStore((s) => s.lyricsLoading);
+  useDashboardStore((s) => s.moodTheme);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
 
   const togglePlay = usePlayerStore((s) => s.togglePlay);
@@ -79,6 +96,16 @@ export function NowPlayingCinema() {
   }, [isFullscreen]);
 
   const isLiked = currentTrack ? likedIds.has(currentTrack.id) : false;
+  const videoSupported = Boolean(
+    currentTrack && streamMode === 'iframe' && isValidYoutubeVideoId(currentTrack.id),
+  );
+
+  const abLabel =
+    abLoopA === null
+      ? 'A–B Loop'
+      : abLoopB === null
+        ? `A: ${formatDuration(abLoopA)} → B?`
+        : `${formatDuration(abLoopA)} – ${formatDuration(abLoopB)}`;
 
   const lyricsContent = lyricsLoading ? (
     <div className="my-auto space-y-5">
@@ -153,10 +180,11 @@ export function NowPlayingCinema() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 24 }}
           transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed inset-0 z-40 flex flex-col bg-black/45 backdrop-blur-xl"
+          className="fixed inset-0 z-40 flex flex-col bg-black/55 backdrop-blur-xl"
         >
+          <AmbientMeshLayer variant="cinema" />
           {/* Top Bar */}
-          <header className="flex items-center justify-between gap-2 px-4 pt-5 pb-2 sm:px-8 sm:pt-6">
+          <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 pt-5 pb-2 sm:px-8 sm:pt-6">
             <button
               type="button"
               onClick={() => setFullscreen(false)}
@@ -166,10 +194,41 @@ export function NowPlayingCinema() {
               <span>Minimize</span>
             </button>
 
+            {/* Song | Video Segmented Toggle */}
+            {videoSupported && (
+              <div className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.06] p-1 backdrop-blur-xl">
+                <button
+                  type="button"
+                  onClick={() => setCinemaViewMode('song')}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                    cinemaViewMode === 'song'
+                      ? 'bg-white text-black shadow'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  <Music size={12} />
+                  <span>Song</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCinemaViewMode('video')}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold transition ${
+                    cinemaViewMode === 'video'
+                      ? 'bg-white text-black shadow'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  <Film size={12} />
+                  <span>Video</span>
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center gap-2 sm:gap-3">
               <div className="hidden sm:block">
                 <MoodPill />
               </div>
+              <SleepTimerControl size={15} />
               <button
                 type="button"
                 onClick={() => setMobileShowLyrics((v) => !v)}
@@ -197,11 +256,19 @@ export function NowPlayingCinema() {
             </div>
           </header>
 
-          {/* Two-column Cinema Layout */}
-          <div className="mx-auto flex w-full max-w-6xl flex-1 items-center gap-8 overflow-hidden px-5 py-4 sm:px-8 lg:gap-12 lg:py-6">
-            {/* Left: Glowing Cover Art + Controls */}
+          {/* Cinema Main Stage */}
+          <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 items-center gap-8 overflow-y-auto px-5 py-4 sm:px-8 lg:gap-12 lg:overflow-hidden lg:py-6">
+            {/* Left / Center Stage */}
             <div className="mx-auto flex w-full max-w-md shrink-0 flex-col items-center lg:mx-0">
-              {mobileShowLyrics ? (
+              {cinemaViewMode === 'video' && videoSupported ? (
+                <div
+                  id="cinema-video-stage"
+                  className="aspect-video w-full rounded-3xl border border-white/20 bg-black/50 shadow-2xl"
+                  style={{
+                    boxShadow: `0 24px 80px -15px ${accentColor}55`,
+                  }}
+                />
+              ) : mobileShowLyrics ? (
                 <div className="h-[340px] w-full overflow-y-auto rounded-3xl border border-white/12 bg-white/[0.04] px-5 py-4 lg:hidden">
                   {lyricsContent}
                 </div>
@@ -264,6 +331,8 @@ export function NowPlayingCinema() {
                   accentColor={accentColor}
                   height={34}
                   onSeek={seekTo}
+                  markerA={abLoopA}
+                  markerB={abLoopB}
                 />
                 <div className="mt-1 flex justify-between text-xs tabular-nums text-white/50">
                   <span>{formatDuration(currentTime)}</span>
@@ -318,21 +387,54 @@ export function NowPlayingCinema() {
                 <RepeatToggleButton size={18} className="p-2.5" />
               </div>
 
-              {/* Quiet volume bar */}
-              <div className="mt-5 flex w-48 items-center gap-2 text-white/55">
-                <button type="button" onClick={toggleMute} className="hover:text-white">
-                  {muted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              {/* Playback Speed, A-B Loop & Quiet Volume Row */}
+              <div className="mt-4 flex w-full flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center rounded-full border border-white/12 bg-white/[0.05] p-0.5">
+                  {PLAYBACK_RATES.map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => setPlaybackRate(rate)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                        playbackRate === rate
+                          ? 'bg-white text-black'
+                          : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      {rate}x
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={toggleAbLoop}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                    abLoopA !== null
+                      ? 'border-white/30 bg-white/15 text-white'
+                      : 'border-white/12 bg-white/[0.05] text-white/70 hover:bg-white/12 hover:text-white'
+                  }`}
+                  style={abLoopB !== null ? { borderColor: accentColor, color: accentColor } : undefined}
+                >
+                  <Repeat size={12} />
+                  <span>{abLabel}</span>
                 </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={muted ? 0 : volume}
-                  onChange={(e) => setVolume(Number.parseFloat(e.target.value))}
-                  aria-label="Volume"
-                  className="h-1 flex-1 cursor-pointer accent-white"
-                />
+
+                <div className="flex items-center gap-2 text-white/55">
+                  <button type="button" onClick={toggleMute} className="hover:text-white">
+                    {muted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={muted ? 0 : volume}
+                    onChange={(e) => setVolume(Number.parseFloat(e.target.value))}
+                    aria-label="Volume"
+                    className="h-1 w-20 cursor-pointer accent-white"
+                  />
+                </div>
               </div>
             </div>
 

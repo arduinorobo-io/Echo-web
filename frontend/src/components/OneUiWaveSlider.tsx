@@ -11,6 +11,8 @@ interface OneUiWaveSliderProps {
   height?: number;
   onSeek: (nextSeconds: number) => void;
   disabled?: boolean;
+  markerA?: number | null;
+  markerB?: number | null;
 }
 
 export function OneUiWaveSlider({
@@ -21,6 +23,8 @@ export function OneUiWaveSlider({
   height = 32,
   onSeek,
   disabled = false,
+  markerA = null,
+  markerB = null,
 }: OneUiWaveSliderProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const clipId = useId();
@@ -141,6 +145,10 @@ export function OneUiWaveSlider({
   const wavePathD = points.length > 0 ? points.join(' ') : `M 0 ${centerY} L 0 ${centerY}`;
 
   const hoverTime = hoverRatio !== null ? hoverRatio * safeMax : null;
+  const markerAPct =
+    markerA !== null && safeMax > 0 ? Math.max(0, Math.min(100, (markerA / safeMax) * 100)) : null;
+  const markerBPct =
+    markerB !== null && safeMax > 0 ? Math.max(0, Math.min(100, (markerB / safeMax) * 100)) : null;
 
   return (
     <div
@@ -171,6 +179,34 @@ export function OneUiWaveSlider({
       className="group relative w-full select-none touch-none cursor-pointer flex items-center"
       style={{ height }}
     >
+      {/* A–B Loop span and pins */}
+      {markerAPct !== null && markerBPct !== null && (
+        <div
+          className="pointer-events-none absolute top-1/2 -translate-y-1/2 h-2 rounded-full opacity-35"
+          style={{
+            left: `${Math.min(markerAPct, markerBPct)}%`,
+            width: `${Math.abs(markerBPct - markerAPct)}%`,
+            backgroundColor: accentColor,
+          }}
+        />
+      )}
+      {markerAPct !== null && (
+        <span
+          className="pointer-events-none absolute -top-3.5 -translate-x-1/2 rounded bg-white px-1 py-0.5 text-[8px] font-black leading-none text-black shadow"
+          style={{ left: `${markerAPct}%` }}
+        >
+          A
+        </span>
+      )}
+      {markerBPct !== null && (
+        <span
+          className="pointer-events-none absolute -top-3.5 -translate-x-1/2 rounded px-1 py-0.5 text-[8px] font-black leading-none text-black shadow"
+          style={{ left: `${markerBPct}%`, backgroundColor: accentColor }}
+        >
+          B
+        </span>
+      )}
+
       {/* Floating hover / scrub timestamp tooltip */}
       {hoverTime !== null && hoverRatio !== null && (
         <div

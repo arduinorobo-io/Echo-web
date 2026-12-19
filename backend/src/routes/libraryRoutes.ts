@@ -368,7 +368,13 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
 
   app.patch<{
     Params: { playlistId: string };
-    Body: { name?: string; isPinned?: boolean; thumbnailUrl?: string | null };
+    Body: {
+      name?: string;
+      isPinned?: boolean;
+      thumbnailUrl?: string | null;
+      isPublic?: boolean;
+      isCollaborative?: boolean;
+    };
   }>('/api/library/playlists/:playlistId', async (request, reply) => {
     const userId = await getAuthUserId(request.headers.authorization);
     if (!userId) return reply.status(401).send({ error: 'Authentication required' });
@@ -382,6 +388,13 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
     if (request.body?.name !== undefined) patch.name = request.body.name.trim();
     if (request.body?.isPinned !== undefined) patch.is_pinned = request.body.isPinned;
     if (request.body?.thumbnailUrl !== undefined) patch.thumbnail_url = request.body.thumbnailUrl;
+    if (request.body?.isPublic !== undefined) patch.is_public = request.body.isPublic;
+    if (request.body?.isCollaborative !== undefined) {
+      patch.is_collaborative = request.body.isCollaborative;
+      if (request.body.isCollaborative && request.body.isPublic === undefined) {
+        patch.is_public = true;
+      }
+    }
 
     const { data, error } = await supabase
       .from('playlists')
@@ -391,9 +404,157 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
       .select()
       .maybeSingle();
 
-    if (error) return reply.status(400).send({ error: error.message });
+    if (error) {
+      const msg = error.message || '';
+      if (
+        error.code === '42703' ||
+        msg.includes('is_public') ||
+        msg.includes('is_collaborative')
+      ) {
+        return reply.status(400).send({
+          error:
+            'Playlist sharing columns are not yet enabled in Supabase. Run supabase_migrations.sql in your SQL editor.',
+        });
+      }
+      return reply.status(400).send({ error: msg });
+    }
     if (!data) return reply.status(404).send({ error: 'Playlist not found' });
     return reply.send({ playlist: data });
+  });
+
+  // ── Shared & Collaborative Playlist Endpoints ───────────────────────────────
+
+  app.get<{
+    Params: { playlistId: string };
+  }>('/api/playlists/shared/:playlistId', async (request, reply) => {
+    const supabase = getSupabase();
+    if (!supabase) return reply.status(503).send({ error: 'Database unavailable' });
+
+    const viewerId = await getAuthUserId(request.headers.authorization);
+    const { playlistId } = request.params;
+
+    const { data: rows, error: plError } = await supabase
+      .from('playlists')
+      .select('*')
+      .eq('id', playlistId)
+      .limit(3);
+
+    if (plError) return reply.status(500).send({ error: plError.message });
+    if (!rows || rows.length === 0) {
+      return reply.status(404).send({ error: 'Playlist not found' });
+    }
+
+    const row =
+      rows.find((r) => viewerId && r.user_id === viewerId) ??
+      rows.find((r) => Boolean((r as Record<string, unknown>).is_public)) ??
+      rows[0];
+
+    const record = row as Record<string, unknown>;
+    const isOwner = Boolean(viewerId && row.user_id === viewerId);
+    const isPublic = Boolean(record.is_public);
+    const isCollaborative = Boolean(record.is_collaborative);
+
+    if (!isOwner && !isPublic && !isCollaborative) {
+      return reply.status(403).send({ error: 'This playlist is private' });
+    }
+
+    const tracksRes = await supabase
+      .from('playlist_song_map')
+      .select(
+        'id, position, set_video_id, song_id, songs(id, title, duration, thumbnail_url, album_id, album_name, explicit, is_video, song_artist_map(position, artists(id, name)))',
+      )
+      .eq('user_id', row.user_id)
+      .eq('playlist_id', row.id)
+      .order('position', { ascending: true });
+
+    if (tracksRes.error) return reply.status(500).send({ error: tracksRes.error.message });
+
+    return reply.send({
+      playlist: row,
+      tracks: tracksRes.data ?? [],
+      isOwner,
+      canEdit: isOwner || (isCollaborative && Boolean(viewerId)),
+    });
+  });
+
+  app.post<{
+    Params: { playlistId: string };
+    Body: SongMetadataInput & { songs?: SongMetadataInput[] };
+  }>('/api/playlists/shared/:playlistId/songs', async (request, reply) => {
+    const actorUserId = await getAuthUserId(request.headers.authorization);
+    if (!actorUserId) {
+      return reply.status(401).send({ error: 'Sign in required to collaborate on playlists' });
+    }
+
+    const supabase = getSupabase();
+    if (!supabase) return reply.status(503).send({ error: 'Database unavailable' });
+
+    const { playlistId } = request.params;
+    const { data: rows, error: plError } = await supabase
+      .from('playlists')
+      .select('*')
+      .eq('id', playlistId)
+      .limit(2);
+
+    if (plError) return reply.status(500).send({ error: plError.message });
+    if (!rows || rows.length === 0) {
+      return reply.status(404).send({ error: 'Playlist not found' });
+    }
+
+    const target =
+      rows.find((r) => r.user_id === actorUserId) ??
+      rows.find((r) => Boolean((r as Record<string, unknown>).is_collaborative)) ??
+      rows[0];
+
+    const isOwner = target.user_id === actorUserId;
+    const isCollaborative = Boolean((target as Record<string, unknown>).is_collaborative);
+    if (!isOwner && !isCollaborative) {
+      return reply.status(403).send({ error: 'Collaborative editing is not enabled on this playlist' });
+    }
+
+    const body = request.body ?? ({} as SongMetadataInput & { songs?: SongMetadataInput[] });
+    const itemsToAdd: SongMetadataInput[] =
+      Array.isArray(body.songs) && body.songs.length > 0
+        ? body.songs
+        : body.songId
+          ? [body]
+          : [];
+
+    if (itemsToAdd.length === 0) {
+      return reply.status(400).send({ error: 'songId or non-empty songs array is required' });
+    }
+
+    const { data: existingPos } = await supabase
+      .from('playlist_song_map')
+      .select('position')
+      .eq('user_id', target.user_id)
+      .eq('playlist_id', target.id)
+      .order('position', { ascending: false })
+      .limit(1);
+
+    let nextPos = existingPos && existingPos.length > 0 ? Number(existingPos[0].position) + 1 : 0;
+
+    for (const s of itemsToAdd) {
+      await ensureSongAndArtists(s);
+    }
+
+    const insertRows = itemsToAdd.map((s) => ({
+      user_id: target.user_id,
+      playlist_id: target.id,
+      song_id: s.songId,
+      position: nextPos++,
+    }));
+
+    const { data, error } = await supabase.from('playlist_song_map').insert(insertRows).select();
+    if (error) return reply.status(400).send({ error: error.message });
+
+    await supabase
+      .from('playlists')
+      .update({ last_update_time: new Date().toISOString() })
+      .eq('user_id', target.user_id)
+      .eq('id', target.id);
+
+    return reply.status(201).send({ added: data ?? [] });
   });
 
   app.delete<{

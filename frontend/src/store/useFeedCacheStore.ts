@@ -68,6 +68,7 @@ interface FeedCacheState {
   homeRecs: CachedEntry<HomeRecommendationsResponse> | null;
   exploreHome: CachedEntry<HomePage> | null;
   statsSummary: CachedEntry<StatsSummaryResult> | null;
+  moodFeeds: Record<string, CachedEntry<SongItem[]>>;
   localStats: StatsSummaryResult;
   localSignals: LocalSignalEntry[];
 
@@ -75,6 +76,7 @@ interface FeedCacheState {
   setHomeRecs: (key: string, data: HomeRecommendationsResponse) => void;
   setExploreHome: (data: HomePage) => void;
   setStatsSummary: (userId: string, data: StatsSummaryResult) => void;
+  setMoodFeed: (chipId: string, songs: SongItem[]) => void;
   invalidateStatsCache: () => void;
 
   recordLocalPlay: (params: {
@@ -92,6 +94,7 @@ export const useFeedCacheStore = create<FeedCacheState>((set, get) => ({
   homeRecs: null,
   exploreHome: null,
   statsSummary: null,
+  moodFeeds: {},
   localStats: EMPTY_LOCAL_STATS,
   localSignals: [],
 
@@ -141,6 +144,19 @@ export const useFeedCacheStore = create<FeedCacheState>((set, get) => ({
     };
     set({ statsSummary: entry });
     safeWriteJson(STATS_STORAGE_KEY, entry);
+  },
+
+  setMoodFeed: (chipId, songs) => {
+    set((s) => ({
+      moodFeeds: {
+        ...s.moodFeeds,
+        [chipId]: {
+          key: chipId,
+          data: songs,
+          fetchedAt: Date.now(),
+        },
+      },
+    }));
   },
 
   invalidateStatsCache: () => {

@@ -235,8 +235,79 @@ function boostVibrancy([r, g, b]: [number, number, number]): [number, number, nu
 export interface AdaptivePalette {
   accentHex: string;
   secondaryHex: string;
+  tertiaryHex: string;
   glowRgba: string;
   bgStops: [string, string, string];
+}
+
+function deterministicFallbackPalette(seed: string): AdaptivePalette {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  const h1 = hash % 360;
+  const h2 = (h1 + 48) % 360;
+  const h3 = (h1 + 190) % 360;
+  const hslToHex = (h: number, s: number, l: number): string => {
+    const a = (s * Math.min(l, 1 - l)) / 100;
+    const f = (n: number) => {
+      const k = (n + h / 30) % 12;
+      const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+      return Math.round(255 * color)
+        .toString(16)
+        .padStart(2, '0');
+    };
+    return `#${f(0)}${f(8)}${f(4)}`;
+  };
+  return {
+    accentHex: hslToHex(h1, 82, 0.62),
+    secondaryHex: hslToHex(h2, 76, 0.56),
+    tertiaryHex: hslToHex(h3, 72, 0.52),
+    glowRgba: 'rgba(56, 189, 248, 0.34)',
+    bgStops: [hslToHex(h1, 45, 0.08), hslToHex(h2, 40, 0.12), hslToHex(h3, 45, 0.07)],
+  };
+}
+
+function extractViaHiddenCanvas(img: HTMLImageElement): Array<[number, number, number]> | null {
+  try {
+    const canvas = document.createElement('canvas');
+    const size = 24;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, size, size);
+    const data = ctx.getImageData(0, 0, size, size).data;
+
+    // 3 coarse RGB buckets sorted by saturation + frequency
+    const buckets = new Map<string, { r: number; g: number; b: number; count: number; score: number }>();
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      if (max < 25 || min > 235) continue;
+      const key = `${r >> 5}-${g >> 5}-${b >> 5}`;
+      const sat = (max - min) / (max || 1);
+      const prev = buckets.get(key) ?? { r: 0, g: 0, b: 0, count: 0, score: 0 };
+      prev.r += r;
+      prev.g += g;
+      prev.b += b;
+      prev.count += 1;
+      prev.score += 1 + sat * 2.5;
+      buckets.set(key, prev);
+    }
+    const sorted = [...buckets.values()].sort((a, b) => b.score - a.score);
+    if (sorted.length === 0) return null;
+    return sorted.slice(0, 3).map((c) => [
+      Math.round(c.r / c.count),
+      Math.round(c.g / c.count),
+      Math.round(c.b / c.count),
+    ]);
+  } catch {
+    return null;
+  }
 }
 
 export async function extractAdaptivePalette(imageUrl: string): Promise<AdaptivePalette | null> {
@@ -247,37 +318,52 @@ export async function extractAdaptivePalette(imageUrl: string): Promise<Adaptive
     img.crossOrigin = 'anonymous';
     img.referrerPolicy = 'no-referrer';
 
-    const timer = window.setTimeout(() => resolve(null), 4000);
+    const timer = window.setTimeout(() => resolve(deterministicFallbackPalette(imageUrl)), 3500);
 
     img.onload = () => {
       window.clearTimeout(timer);
       try {
-        const thief = new ColorThief();
-        const palette = thief.getPalette(img, 4, 8);
-        const primaryRaw = palette?.[0] ?? thief.getColor(img, 8);
-        const secondaryRaw = palette?.[1] ?? primaryRaw;
+        const canvasColors = extractViaHiddenCanvas(img);
+        let primaryRaw: [number, number, number];
+        let secondaryRaw: [number, number, number];
+        let tertiaryRaw: [number, number, number];
+
+        if (canvasColors && canvasColors.length > 0) {
+          primaryRaw = canvasColors[0];
+          secondaryRaw = canvasColors[1] ?? primaryRaw;
+          tertiaryRaw = canvasColors[2] ?? secondaryRaw;
+        } else {
+          const thief = new ColorThief();
+          const palette = thief.getPalette(img, 5, 8);
+          primaryRaw = palette?.[0] ?? thief.getColor(img, 8);
+          secondaryRaw = palette?.[1] ?? primaryRaw;
+          tertiaryRaw = palette?.[2] ?? secondaryRaw;
+        }
 
         const vibrantPrimary = boostVibrancy(primaryRaw);
         const vibrantSecondary = boostVibrancy(secondaryRaw);
+        const vibrantTertiary = boostVibrancy(tertiaryRaw);
 
         resolve({
           accentHex: rgbToHex(vibrantPrimary),
           secondaryHex: rgbToHex(vibrantSecondary),
+          tertiaryHex: rgbToHex(vibrantTertiary),
           glowRgba: `rgba(${Math.round(vibrantPrimary[0])}, ${Math.round(vibrantPrimary[1])}, ${Math.round(vibrantPrimary[2])}, 0.34)`,
           bgStops: [
             darkenHex(primaryRaw, 0.14),
             darkenHex(secondaryRaw, 0.22),
-            darkenHex(primaryRaw, 0.09),
+            darkenHex(tertiaryRaw, 0.11),
           ],
         });
       } catch {
-        resolve(null);
+        // CORS-safe deterministic vibrant mesh fallback when pixel read is tainted
+        resolve(deterministicFallbackPalette(imageUrl));
       }
     };
 
     img.onerror = () => {
       window.clearTimeout(timer);
-      resolve(null);
+      resolve(deterministicFallbackPalette(imageUrl));
     };
 
     img.src = imageUrl;

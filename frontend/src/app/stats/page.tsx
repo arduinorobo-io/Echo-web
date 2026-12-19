@@ -2,6 +2,7 @@
 
 import { BarChart3, Clock, Disc, Music2, RefreshCw, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { AuralisWrappedModal } from '@/components/AuralisWrappedModal';
 import { SongActionMenu } from '@/components/SongActionMenu';
 import { api } from '@/lib/api';
 import { upgradeThumbnail, type SongItem, type StatsSummaryResult } from '@/lib/types';
@@ -32,6 +33,7 @@ export default function StatsPage() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [wrappedOpen, setWrappedOpen] = useState(false);
 
   useEffect(() => {
     hydrateFromStorage();
@@ -271,6 +273,28 @@ export default function StatsPage() {
 
     return (
       <div className="mx-auto max-w-6xl space-y-8 pb-12">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-white/15 bg-gradient-to-r from-white/[0.08] via-white/[0.04] to-transparent p-6 backdrop-blur-2xl">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-white/60">
+              <Sparkles size={13} style={{ color: accentColor }} />
+              <span>Your Story In Sound</span>
+            </div>
+            <h2 className="text-xl font-extrabold text-white">Auralis Wrapped</h2>
+            <p className="text-xs text-white/60">
+              Replay your top tracks, vibe aura, and export a story poster.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWrappedOpen(true)}
+            className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition hover:brightness-110"
+            style={{ backgroundColor: accentColor }}
+          >
+            <Sparkles size={14} />
+            <span>View Your Auralis Wrapped</span>
+          </button>
+        </div>
+
         <div className="mx-auto my-6 flex max-w-lg flex-col items-center rounded-3xl border border-white/12 bg-white/[0.04] p-9 text-center backdrop-blur-2xl">
           <BarChart3 size={36} className="mb-4 text-white/50" style={{ color: accentColor }} />
           <h1 className="text-xl font-bold text-white">Sign in to sync your Listening Stats</h1>
@@ -287,12 +311,54 @@ export default function StatsPage() {
         </div>
 
         {hasLocalActivity && renderStatsDashboard(localStats, true)}
+
+        <AuralisWrappedModal
+          open={wrappedOpen}
+          onClose={() => setWrappedOpen(false)}
+          stats={localStats}
+          userEmail={null}
+          accentColor={accentColor}
+        />
       </div>
     );
   }
 
+  const activeStats: StatsSummaryResult = userStats ?? {
+    totalPlayTimeMs: 0,
+    totalCompletedPlays: 0,
+    totalSkips: 0,
+    uniqueTracksPlayed: 0,
+    topTracks: [],
+    topArtists: [],
+    recentEvents: [],
+    monthlyPlayCounts: [],
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-8 pb-12">
+      {/* Auralis Wrapped Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-white/15 bg-gradient-to-r from-white/[0.08] via-white/[0.04] to-transparent p-6 backdrop-blur-2xl">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-white/60">
+            <Sparkles size={13} style={{ color: accentColor }} />
+            <span>Your Story In Sound</span>
+          </div>
+          <h2 className="text-xl font-extrabold text-white">Auralis Wrapped</h2>
+          <p className="text-xs text-white/60">
+            Swipe through your listening minutes, top artist, track on repeat & exportable receipt poster.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setWrappedOpen(true)}
+          className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition hover:brightness-110"
+          style={{ backgroundColor: accentColor }}
+        >
+          <Sparkles size={14} />
+          <span>View Your Auralis Wrapped</span>
+        </button>
+      </div>
+
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-white/45">
@@ -335,20 +401,16 @@ export default function StatsPage() {
           ))}
         </div>
       ) : (
-        renderStatsDashboard(
-          userStats ?? {
-            totalPlayTimeMs: 0,
-            totalCompletedPlays: 0,
-            totalSkips: 0,
-            uniqueTracksPlayed: 0,
-            topTracks: [],
-            topArtists: [],
-            recentEvents: [],
-            monthlyPlayCounts: [],
-          },
-          false,
-        )
+        renderStatsDashboard(activeStats, false)
       )}
+
+      <AuralisWrappedModal
+        open={wrappedOpen}
+        onClose={() => setWrappedOpen(false)}
+        stats={activeStats}
+        userEmail={user.email ?? null}
+        accentColor={accentColor}
+      />
     </div>
   );
 }

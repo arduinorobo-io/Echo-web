@@ -6,6 +6,7 @@ import {
   Disc3,
   Heart,
   Home,
+  Keyboard,
   Library,
   MessageSquarePlus,
   Search,
@@ -541,6 +542,85 @@ export function FeedbackModal() {
                 </button>
               </form>
             )}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
+  { keys: 'Space', desc: 'Play / Pause playback' },
+  { keys: 'J  or  ←', desc: 'Rewind 10 seconds' },
+  { keys: 'L  or  →', desc: 'Forward 10 seconds' },
+  { keys: 'Shift + N', desc: 'Next track in queue' },
+  { keys: 'Shift + P', desc: 'Previous track / restart' },
+  { keys: 'M', desc: 'Mute / Unmute audio' },
+  { keys: 'S', desc: 'Toggle Shuffle' },
+  { keys: 'R', desc: 'Cycle Repeat mode (Off / All / 1)' },
+  { keys: 'F', desc: 'Toggle Full-Screen Cinema Player' },
+  { keys: '↑  /  ↓', desc: 'Adjust volume up / down' },
+  { keys: 'Ctrl + K', desc: 'Focus Search & Command Palette' },
+  { keys: '?', desc: 'Open / Close this shortcuts guide' },
+];
+
+export function KeyboardShortcutsModal() {
+  const open = useAuthStore((s) => s.shortcutsModalOpen);
+  const setOpen = useAuthStore((s) => s.setShortcutsModalOpen);
+  const accentColor = usePlayerStore((s) => s.getAccentColor());
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={() => setOpen(false)}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 10 }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-3xl border border-white/15 bg-[#12131c]/95 p-6 shadow-2xl backdrop-blur-2xl"
+          >
+            <div className="mb-5 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="flex h-9 w-9 items-center justify-center rounded-2xl bg-white/10"
+                  style={{ color: accentColor }}
+                >
+                  <Keyboard size={18} />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-white">Keyboard Shortcuts</h3>
+                  <p className="text-xs text-white/50">Control Auralis at the speed of thought</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="rounded-full p-1.5 text-white/45 hover:bg-white/10 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              {SHORTCUT_ITEMS.map((item) => (
+                <div
+                  key={item.keys}
+                  className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5"
+                >
+                  <span className="text-xs text-white/75">{item.desc}</span>
+                  <kbd className="shrink-0 rounded-lg border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
+                    {item.keys}
+                  </kbd>
+                </div>
+              ))}
+            </div>
           </motion.div>
         </motion.div>
       )}

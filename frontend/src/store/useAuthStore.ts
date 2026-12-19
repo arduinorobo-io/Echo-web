@@ -13,6 +13,7 @@ interface AuthState {
   authModalOpen: boolean;
   feedbackModalOpen: boolean;
   commandPaletteOpen: boolean;
+  shortcutsModalOpen: boolean;
 
   initAuth: () => () => void;
   refreshAdminFlag: () => Promise<void>;
@@ -22,6 +23,7 @@ interface AuthState {
   setAuthModalOpen: (open: boolean) => void;
   setFeedbackModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setShortcutsModalOpen: (open: boolean) => void;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -32,6 +34,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   authModalOpen: false,
   feedbackModalOpen: false,
   commandPaletteOpen: false,
+  shortcutsModalOpen: false,
 
   refreshAdminFlag: async () => {
     try {
@@ -115,4 +118,5 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   setAuthModalOpen: (open) => set({ authModalOpen: open }),
   setFeedbackModalOpen: (open) => set({ feedbackModalOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  setShortcutsModalOpen: (open) => set({ shortcutsModalOpen: open }),
 }));

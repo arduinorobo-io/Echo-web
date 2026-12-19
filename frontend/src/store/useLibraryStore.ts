@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { api } from '@/lib/api';
 import { getAccessToken } from '@/lib/supabaseClient';
 import { formatArtists, type SongItem, type SpeedDialRow, type UserPlaylistRow, type UserPreferences } from '@/lib/types';
+import { useDashboardStore } from './useDashboardStore';
 import { FRONTEND_CACHE_TTL_MS, useFeedCacheStore } from './useFeedCacheStore';
 import { useUiStore } from './useUiStore';
 
@@ -138,6 +139,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         loading: false,
         lastFetchedAt: Date.now(),
       });
+      useDashboardStore.getState().applyRemotePreferences(prefsRes.preferences?.music_flow_prefs);
     } catch {
       set({ loading: false });
     }

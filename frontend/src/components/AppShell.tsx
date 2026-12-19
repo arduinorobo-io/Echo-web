@@ -7,6 +7,7 @@ import {
   Disc3,
   Download,
   Flame,
+  HelpCircle,
   Home,
   Library,
   LogOut,
@@ -15,6 +16,7 @@ import {
   PanelLeftOpen,
   Pause,
   Play,
+  Radio,
   Search,
   Settings,
   ShieldCheck,
@@ -34,16 +36,19 @@ import {
 import { api } from '@/lib/api';
 import { formatArtists, upgradeThumbnail } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useDashboardStore } from '@/store/useDashboardStore';
 import { useFeedCacheStore } from '@/store/useFeedCacheStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { useOfflineStore } from '@/store/useOfflineStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { usePwaStore } from '@/store/usePwaStore';
+import { AmbientMeshLayer } from './AmbientMeshLayer';
 import { AmbientMoodCanvas } from './AmbientMoodCanvas';
 import { AudioEngine } from './AudioEngine';
 import { BrandLogo } from './BrandLogo';
+import { HandoffBanner } from './HandoffBanner';
 import { HeartBurstButton } from './HeartBurstButton';
-import { AuthModal, CommandPaletteModal, FeedbackModal } from './Modals';
+import { AuthModal, CommandPaletteModal, FeedbackModal, KeyboardShortcutsModal } from './Modals';
 import { MoodPill } from './MoodPill';
 import { NowPlayingCinema } from './NowPlayingCinema';
 import { PlayerBar } from './PlayerBar';
@@ -66,6 +71,7 @@ const SIDEBAR_ITEMS = [
   { href: '/search', label: 'Search', icon: Search },
   { href: '/library', label: 'Library', icon: Library },
   { href: '/flow', label: 'Music Flow', icon: Flame },
+  { href: '/jam', label: 'Start Jam', icon: Radio },
   { href: '/spotify', label: 'Spotify Sync', icon: Disc3 },
   { href: '/ai', label: 'AI Playlists', icon: Wand2 },
   { href: '/stats', label: 'Stats', icon: BarChart3 },
@@ -94,6 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const sidebarCollapsed = usePlayerStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = usePlayerStore((s) => s.setSidebarCollapsed);
+  useDashboardStore((s) => s.moodTheme); // Re-evaluate accentColor immediately on theme change
   const accentColor = usePlayerStore((s) => s.getAccentColor());
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
@@ -108,6 +115,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     useFeedCacheStore.getState().hydrateFromStorage();
+    useDashboardStore.getState().hydrateFromStorage();
     usePlayerStore.getState().hydratePreferences();
     const unsubAuth = initAuth();
     const unsubPwa = initPwa();
@@ -141,6 +149,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#09090d] text-white selection:bg-white/25">
       <AmbientMoodCanvas />
+      <AmbientMeshLayer variant="workspace" />
       <AudioEngine />
 
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
@@ -293,10 +302,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </kbd>
             </button>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3">
               <div className="hidden sm:block">
                 <MoodPill />
               </div>
+
+              <button
+                type="button"
+                onClick={() => useAuthStore.getState().setShortcutsModalOpen(true)}
+                title="Keyboard Shortcuts (?)"
+                aria-label="Keyboard Shortcuts"
+                className="hidden h-8 w-8 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-white/65 transition hover:bg-white/[0.12] hover:text-white sm:inline-flex"
+              >
+                <HelpCircle size={15} />
+              </button>
 
               {user ? (
                 <div className="flex items-center gap-2 rounded-full border border-white/12 bg-white/[0.06] py-1 pl-3 pr-1.5">
@@ -447,7 +466,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Overlays */}
       <NowPlayingCinema />
+      <HandoffBanner />
       <CommandPaletteModal />
+      <KeyboardShortcutsModal />
       <AuthModal />
       <FeedbackModal />
       <PlaylistPickerModal />

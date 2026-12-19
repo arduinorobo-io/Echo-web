@@ -6,6 +6,7 @@ import {
   Mic2,
   Pause,
   Play,
+  Radio,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -13,7 +14,10 @@ import {
   VolumeX,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { formatDuration, upgradeThumbnail } from '@/lib/types';
+import { useDashboardStore } from '@/store/useDashboardStore';
+import { createJamRoomId, useJamStore } from '@/store/useJamStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { HeartBurstButton } from './HeartBurstButton';
@@ -21,10 +25,13 @@ import { MoodPill } from './MoodPill';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
 import { OneUiWaveSlider } from './OneUiWaveSlider';
 import { RepeatToggleButton } from './RepeatButton';
+import { SleepTimerControl } from './SleepTimerControl';
 import { SongActionMenu } from './SongActionMenu';
 import { ActiveWaveBars } from './SongRow';
 
 export function PlayerBar() {
+  const router = useRouter();
+  const jamRoomId = useJamStore((s) => s.roomId);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isLoading = usePlayerStore((s) => s.isLoading);
@@ -34,6 +41,9 @@ export function PlayerBar() {
   const muted = usePlayerStore((s) => s.muted);
   const shuffle = usePlayerStore((s) => s.shuffle);
   const rightDrawerTab = usePlayerStore((s) => s.rightDrawerTab);
+  const abLoopA = usePlayerStore((s) => s.abLoopA);
+  const abLoopB = usePlayerStore((s) => s.abLoopB);
+  useDashboardStore((s) => s.moodTheme);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
 
   const togglePlay = usePlayerStore((s) => s.togglePlay);
@@ -183,6 +193,8 @@ export function PlayerBar() {
               height={24}
               onSeek={seekTo}
               disabled={!currentTrack}
+              markerA={abLoopA}
+              markerB={abLoopB}
             />
             <span className="w-9 text-[11px] tabular-nums text-white/50">
               {formatDuration(duration || currentTrack?.duration)}
@@ -190,9 +202,29 @@ export function PlayerBar() {
           </div>
         </div>
 
-        {/* Right: Mood Pill, Volume, Drawers, Cinema */}
+        {/* Right: Mood Pill, Sleep Timer, Volume, Drawers, Cinema */}
         <div className="flex w-[28%] items-center justify-end gap-1.5">
           <MoodPill compact />
+          <SleepTimerControl size={15} />
+
+          <button
+            type="button"
+            onClick={() => {
+              if (jamRoomId) {
+                router.push(`/jam/${encodeURIComponent(jamRoomId)}`);
+              } else {
+                router.push(`/jam/${encodeURIComponent(createJamRoomId())}?host=1`);
+              }
+            }}
+            title={jamRoomId ? 'Open Active Jam' : 'Start Auralis Jam'}
+            className={`hidden rounded-full p-2 transition lg:inline-flex ${
+              jamRoomId
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'text-white/55 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <Radio size={15} />
+          </button>
 
           <button
             type="button"

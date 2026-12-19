@@ -34,6 +34,8 @@ export default function SettingsPage() {
   const setMoodOverride = usePlayerStore((s) => s.setMoodOverride);
   const animationIntensity = usePlayerStore((s) => s.animationIntensity);
   const setAnimationIntensity = usePlayerStore((s) => s.setAnimationIntensity);
+  const sponsorBlockEnabled = usePlayerStore((s) => s.sponsorBlockEnabled);
+  const setSponsorBlockEnabled = usePlayerStore((s) => s.setSponsorBlockEnabled);
 
   const [lastFmInput, setLastFmInput] = useState(preferences.lastfm_username ?? '');
   const [backendMode, setBackendMode] = useState<'direct' | 'iframe' | 'unknown'>('unknown');
@@ -147,6 +149,31 @@ export default function SettingsPage() {
         </div>
 
         <div className="divide-y divide-white/10">
+          <div className="flex items-center justify-between py-3.5">
+            <div>
+              <div className="text-sm font-medium text-white">SponsorBlock Auto-Skip</div>
+              <div className="text-xs text-white/50">
+                Automatically skip non-music intros, skits &amp; outros (`music_offtopic`) during playback
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSponsorBlockEnabled(!sponsorBlockEnabled);
+                flashSaved();
+              }}
+              aria-label="Toggle SponsorBlock Auto-Skip"
+              className={`h-6 w-11 rounded-full p-0.5 transition ${
+                sponsorBlockEnabled ? 'bg-emerald-400' : 'bg-white/20'
+              }`}
+            >
+              <span
+                className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                  sponsorBlockEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
           {[
             {
               key: 'hide_explicit' as const,

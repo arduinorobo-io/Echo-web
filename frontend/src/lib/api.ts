@@ -11,6 +11,7 @@ import type {
   HomeRecommendationsResponse,
   InteractionSignalType,
   LyricsResult,
+  LyricsTranslationResult,
   MusicFlowNextResponse,
   NextResult,
   PlaylistPage,
@@ -176,6 +177,19 @@ export const api = {
     return requestJson<LyricsResult>(`/api/lyrics?${qs.toString()}`);
   },
 
+  translateLyrics(payload: {
+    videoId?: string;
+    lyrics: string | string[];
+    title: string;
+    artist: string;
+    targetLanguage: 'English' | 'Hinglish';
+  }) {
+    return requestJson<LyricsTranslationResult>('/api/lyrics/translate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async sponsorblock(videoId: string): Promise<SponsorBlockSegment[]> {
     try {
       const res = await requestJson<{ videoId: string; segments: SponsorBlockSegment[] }>(
@@ -183,7 +197,28 @@ export const api = {
       );
       return res.segments ?? [];
     } catch {
-      return [];
+      try {
+        const categories = JSON.stringify(['music_offtopic']);
+        const res = await fetch(
+          `https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(
+            videoId,
+          )}&categories=${encodeURIComponent(categories)}`,
+          { signal: AbortSignal.timeout(2_500) },
+        );
+        if (!res.ok) return [];
+        const raw = (await res.json()) as Array<{ category?: string; segment?: number[] }>;
+        if (!Array.isArray(raw)) return [];
+        return raw
+          .filter((item) => item.category && Array.isArray(item.segment) && item.segment.length >= 2)
+          .map((item) => ({
+            category: item.category!,
+            start: Number(item.segment![0]),
+            end: Number(item.segment![1]),
+          }))
+          .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start);
+      } catch {
+        return [];
+      }
     }
   },
 
@@ -438,7 +473,15 @@ export const api = {
     });
   },
 
-  updatePlaylist(playlistId: string, patch: { name?: string; isPinned?: boolean }) {
+  updatePlaylist(
+    playlistId: string,
+    patch: {
+      name?: string;
+      isPinned?: boolean;
+      isPublic?: boolean;
+      isCollaborative?: boolean;
+    },
+  ) {
     return requestJson<{ playlist: UserPlaylistRow }>(
       `/api/library/playlists/${encodeURIComponent(playlistId)}`,
       {
@@ -446,6 +489,50 @@ export const api = {
         body: JSON.stringify(patch),
       },
     );
+  },
+
+  sharedPlaylistDetail(playlistId: string) {
+    return requestJson<{
+      playlist: UserPlaylistRow;
+      tracks: Array<{
+        id: number;
+        position: number;
+        song_id: string;
+        songs: {
+          id: string;
+          title: string;
+          duration: number;
+          thumbnail_url: string | null;
+          album_id: string | null;
+          album_name: string | null;
+          explicit: boolean;
+          is_video: boolean;
+          song_artist_map?: Array<{
+            position: number;
+            artists: { id: string; name: string } | null;
+          }>;
+        } | null;
+      }>;
+      isOwner: boolean;
+      canEdit: boolean;
+    }>(`/api/playlists/shared/${encodeURIComponent(playlistId)}`);
+  },
+
+  addSongToSharedPlaylist(playlistId: string, song: SongItem) {
+    return requestJson(`/api/playlists/shared/${encodeURIComponent(playlistId)}/songs`, {
+      method: 'POST',
+      body: JSON.stringify({
+        songId: song.id,
+        title: song.title,
+        duration: song.duration ?? -1,
+        thumbnailUrl: song.thumbnail || null,
+        albumId: song.album?.id ?? null,
+        albumName: song.album?.name ?? null,
+        explicit: song.explicit,
+        isVideo: Boolean(song.musicVideoType && song.musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV'),
+        artists: song.artists,
+      }),
+    });
   },
 
   deletePlaylist(playlistId: string) {
