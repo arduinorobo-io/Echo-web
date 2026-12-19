@@ -86,12 +86,11 @@ export function HandoffBanner() {
     const matchIdx = queue.findIndex((t) => t.id === session.current_track.id);
     const startIdx = matchIdx >= 0 ? matchIdx : 0;
     const targetQueue = matchIdx >= 0 ? queue : [session.current_track, ...queue];
-    void playTrack(
-      session.current_track,
-      targetQueue,
-      startIdx,
-      Math.max(0, Number(session.current_time) || 0)
+    const resumePosition = Math.max(
+      0,
+      Number(session.position_sec ?? session.current_time ?? 0) || 0,
     );
+    void playTrack(session.current_track, targetQueue, startIdx, resumePosition);
     handleDismiss();
   };
 
@@ -115,8 +114,8 @@ export function HandoffBanner() {
               <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-white/55">
                 <MonitorSmartphone size={11} style={{ color: accentColor }} />
                 <span>From {session.device_label}</span>
-                {session.current_time > 0 && (
-                  <span>• {formatDuration(session.current_time)}</span>
+                {(session.position_sec ?? session.current_time ?? 0) > 0 && (
+                  <span>• {formatDuration(session.position_sec ?? session.current_time ?? 0)}</span>
                 )}
               </div>
               <p className="truncate text-xs font-medium text-white">

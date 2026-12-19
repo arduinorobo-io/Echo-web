@@ -15,7 +15,8 @@ export interface RemotePlaybackSession {
   device_id: string;
   device_label: string;
   current_track: SongItem;
-  current_time: number;
+  position_sec: number;
+  current_time?: number;
   queue: SongItem[];
   updated_at: string;
 }
@@ -61,7 +62,7 @@ export async function upsertRemotePlaybackSession(params: {
         device_id: identity.deviceId,
         device_label: identity.deviceLabel,
         current_track: params.currentTrack,
-        current_time: Math.max(0, Math.round(params.currentTime)),
+        position_sec: Math.max(0, Math.round(params.currentTime)),
         queue: params.queue.slice(0, 30),
         updated_at: new Date().toISOString(),
       },
@@ -83,7 +84,7 @@ export async function fetchOtherDevicePlaybackSession(
     const twelveHoursAgo = new Date(Date.now() - 12 * 3600_000).toISOString();
     const { data, error } = await sb
       .from('playback_sessions')
-      .select('user_id, device_id, device_label, current_track, current_time, queue, updated_at')
+      .select('user_id, device_id, device_label, current_track, position_sec, queue, updated_at')
       .eq('user_id', userId)
       .neq('device_id', identity.deviceId)
       .gte('updated_at', twelveHoursAgo)
@@ -93,7 +94,10 @@ export async function fetchOtherDevicePlaybackSession(
     if (error || !Array.isArray(data) || data.length === 0) return null;
     const row = data[0] as RemotePlaybackSession;
     if (!row.current_track?.id || !row.current_track?.title) return null;
-    return row;
+    return {
+      ...row,
+      position_sec: Math.max(0, Number(row.position_sec ?? row.current_time ?? 0) || 0),
+    };
   } catch {
     return null;
   }
