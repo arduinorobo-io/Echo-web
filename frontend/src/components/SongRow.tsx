@@ -66,7 +66,7 @@ export function SongRow({ song, index, queue, showIndex = true }: SongRowProps) 
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.24, delay: Math.min((index ?? 0) * 0.02, 0.28) }}
       onDoubleClick={handlePlay}
-      className={`group flex items-center gap-3.5 rounded-2xl px-3 py-2 transition-all ${
+      className={`auralis-row-surface group flex items-center gap-3.5 rounded-2xl transition-all ${
         isCurrent
           ? 'bg-white/[0.11] border border-white/15 shadow-lg'
           : 'border border-transparent hover:bg-white/[0.06]'
@@ -95,7 +95,7 @@ export function SongRow({ song, index, queue, showIndex = true }: SongRowProps) 
       <button
         type="button"
         onClick={handlePlay}
-        className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl bg-white/10"
+        className="auralis-row-thumb relative shrink-0 overflow-hidden rounded-xl bg-white/10"
       >
         {song.thumbnail ? (
           <img
@@ -121,12 +121,12 @@ export function SongRow({ song, index, queue, showIndex = true }: SongRowProps) 
         <button
           type="button"
           onClick={handlePlay}
-          className="block w-full truncate text-left text-sm font-medium transition"
+          className="auralis-card-title block w-full truncate text-left font-medium transition"
           style={{ color: isCurrent ? accentColor : 'rgba(255,255,255,0.95)' }}
         >
           {song.title}
         </button>
-        <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-white/55">
+        <div className="auralis-card-sub mt-0.5 flex items-center gap-1.5 truncate text-white/55">
           {song.explicit && (
             <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-white/15 text-[9px] font-bold text-white/80">
               E
@@ -203,7 +203,7 @@ export function SongCard({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, delay: Math.min((index ?? 0) * 0.03, 0.32) }}
       whileHover={{ y: -3 }}
-      className="group relative flex flex-col rounded-3xl border border-white/10 bg-white/[0.04] p-3 backdrop-blur-xl transition-colors hover:border-white/20 hover:bg-white/[0.08]"
+      className="auralis-card-surface group relative flex flex-col rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl transition-colors hover:border-white/20 hover:bg-white/[0.08]"
     >
       <div
         onClick={() => {
@@ -242,12 +242,12 @@ export function SongCard({
       <div className="mt-3 flex items-start justify-between gap-1.5 px-0.5">
         <div className="min-w-0 flex-1">
           <div
-            className="truncate text-sm font-semibold"
+            className="auralis-card-title truncate font-semibold"
             style={{ color: isCurrent ? accentColor : 'rgba(255,255,255,0.94)' }}
           >
             {song.title}
           </div>
-          <div className="mt-0.5 truncate text-xs text-white/55">{formatArtists(song.artists)}</div>
+          <div className="auralis-card-sub mt-0.5 truncate text-white/55">{formatArtists(song.artists)}</div>
         </div>
         <SongActionMenu track={song} size={15} alwaysVisible className="mt-0.5 shrink-0" />
       </div>

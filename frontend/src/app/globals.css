@@ -2,6 +2,23 @@
 
 :root {
   color-scheme: dark;
+  --auralis-icon-scale: 1;
+  --auralis-icon-size: calc(20px * var(--auralis-icon-scale));
+  --auralis-icon-sm: calc(16px * var(--auralis-icon-scale));
+  --auralis-icon-lg: calc(24px * var(--auralis-icon-scale));
+
+  --auralis-tab-height: 42px;
+  --auralis-tab-py: 9px;
+  --auralis-tab-px: 12px;
+  --auralis-tab-font: 14px;
+  --auralis-tab-gap: 12px;
+
+  --auralis-card-width: 172px;
+  --auralis-card-pad: 12px;
+  --auralis-card-title: 14px;
+  --auralis-card-sub: 12px;
+  --auralis-row-pad: 8px 12px;
+  --auralis-row-thumb: 44px;
 }
 
 html,
@@ -32,6 +49,95 @@ body {
   background: rgba(255, 255, 255, 0.28);
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 .mask-gradient {
   mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
+}
+
+/* Live Customisable Auralis Utilities */
+.auralis-nav-tab {
+  min-height: var(--auralis-tab-height);
+  padding: var(--auralis-tab-py) var(--auralis-tab-px);
+  font-size: var(--auralis-tab-font);
+  gap: var(--auralis-tab-gap);
+  transition: min-height 180ms ease, padding 180ms ease, font-size 180ms ease, gap 180ms ease, background-color 180ms ease, color 180ms ease;
+}
+
+.auralis-nav-icon {
+  width: var(--auralis-icon-size);
+  height: var(--auralis-icon-size);
+  flex-shrink: 0;
+  transition: width 160ms ease, height 160ms ease;
+}
+
+.auralis-icon-sm {
+  width: var(--auralis-icon-sm);
+  height: var(--auralis-icon-sm);
+  flex-shrink: 0;
+  transition: width 160ms ease, height 160ms ease;
+}
+
+.auralis-icon-lg {
+  width: var(--auralis-icon-lg);
+  height: var(--auralis-icon-lg);
+  flex-shrink: 0;
+  transition: width 160ms ease, height 160ms ease;
+}
+
+.auralis-bottom-nav {
+  min-height: clamp(56px, calc(var(--auralis-tab-height) + 18px), 80px);
+  padding-top: clamp(4px, calc(var(--auralis-tab-py) * 0.45), 10px);
+  padding-bottom: clamp(4px, calc(var(--auralis-tab-py) * 0.45), 10px);
+}
+
+.auralis-bottom-tab {
+  padding: clamp(4px, calc(var(--auralis-tab-py) * 0.5), 10px) clamp(6px, calc(var(--auralis-tab-px) * 0.6), 12px);
+  font-size: clamp(10px, calc(var(--auralis-tab-font) * 0.72), 13px);
+  min-width: 0;
+}
+
+.auralis-mood-tab {
+  min-height: calc(var(--auralis-tab-height) * 0.82);
+  padding: calc(var(--auralis-tab-py) * 0.65) calc(var(--auralis-tab-px) * 1.15);
+  font-size: calc(var(--auralis-tab-font) * 0.9);
+  gap: calc(var(--auralis-tab-gap) * 0.65);
+  transition: min-height 180ms ease, padding 180ms ease, font-size 180ms ease, gap 180ms ease;
+}
+
+.auralis-card-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, var(--auralis-widget-card-width, var(--auralis-card-width))), 1fr)
+  );
+}
+
+.auralis-card-surface {
+  padding: var(--auralis-widget-card-pad, var(--auralis-card-pad));
+}
+
+.auralis-card-title {
+  font-size: var(--auralis-widget-card-title, var(--auralis-card-title));
+}
+
+.auralis-card-sub {
+  font-size: var(--auralis-widget-card-sub, var(--auralis-card-sub));
+}
+
+.auralis-row-surface {
+  padding: var(--auralis-widget-row-pad, var(--auralis-row-pad));
+}
+
+.auralis-row-thumb {
+  width: var(--auralis-widget-thumb, var(--auralis-row-thumb));
+  height: var(--auralis-widget-thumb, var(--auralis-row-thumb));
 }

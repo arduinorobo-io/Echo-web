@@ -21,11 +21,12 @@ import {
   Settings,
   ShieldCheck,
   SkipForward,
+  SlidersHorizontal,
   User,
   Wand2,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import {
   APP_NAME,
@@ -46,6 +47,7 @@ import { AmbientMeshLayer } from './AmbientMeshLayer';
 import { AmbientMoodCanvas } from './AmbientMoodCanvas';
 import { AudioEngine } from './AudioEngine';
 import { BrandLogo } from './BrandLogo';
+import { DashboardThemeSync } from './DashboardThemeSync';
 import { HandoffBanner } from './HandoffBanner';
 import { HeartBurstButton } from './HeartBurstButton';
 import { AuthModal, CommandPaletteModal, FeedbackModal, KeyboardShortcutsModal } from './Modals';
@@ -80,6 +82,7 @@ const SIDEBAR_ITEMS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const initAuth = useAuthStore((s) => s.initAuth);
   const user = useAuthStore((s) => s.user);
   const isAdmin = useAuthStore((s) => s.isAdmin);
@@ -101,7 +104,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const sidebarCollapsed = usePlayerStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = usePlayerStore((s) => s.setSidebarCollapsed);
   useDashboardStore((s) => s.moodTheme); // Re-evaluate accentColor immediately on theme change
+  const tabSize = useDashboardStore((s) => s.tabSize);
+  const iconScale = useDashboardStore((s) => s.iconScale);
+  const editMode = useDashboardStore((s) => s.editMode);
+  const toggleEditMode = useDashboardStore((s) => s.toggleEditMode);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
+
+  const expandedBaseWidth =
+    tabSize === 'sm' ? 214 : tabSize === 'lg' ? 258 : tabSize === 'xl' ? 286 : 234;
+  const sidebarWidth = sidebarCollapsed
+    ? Math.round(72 + Math.max(0, iconScale - 1) * 28)
+    : expandedBaseWidth + Math.round(Math.max(0, iconScale - 1) * 32);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const currentTime = usePlayerStore((s) => s.currentTime);
@@ -148,6 +161,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#09090d] text-white selection:bg-white/25">
+      <DashboardThemeSync />
       <AmbientMoodCanvas />
       <AmbientMeshLayer variant="workspace" />
       <AudioEngine />
@@ -155,7 +169,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         {/* Slim Collapsible Left Sidebar */}
         <motion.aside
-          animate={{ width: sidebarCollapsed ? 76 : 232 }}
+          animate={{ width: sidebarWidth }}
           transition={{ type: 'spring', damping: 28, stiffness: 280 }}
           className="hidden h-full shrink-0 flex-col border-r border-white/10 bg-black/28 px-3 py-4 backdrop-blur-2xl md:flex"
         >
@@ -191,7 +205,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   title={sidebarCollapsed ? item.label : undefined}
-                  className={`relative flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors ${
+                  className={`auralis-nav-tab relative flex items-center rounded-2xl font-medium transition-colors ${
                     isActive ? 'text-white' : 'text-white/60 hover:text-white hover:bg-white/[0.05]'
                   }`}
                 >
@@ -203,8 +217,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     />
                   )}
                   <Icon
-                    size={18}
-                    className="relative z-10 shrink-0"
+                    className="auralis-nav-icon relative z-10 shrink-0"
                     style={isActive ? { color: accentColor } : undefined}
                   />
                   {!sidebarCollapsed && (
@@ -217,15 +230,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Bottom Sidebar Actions */}
           <div className="mt-3 space-y-1 border-t border-white/10 pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                toggleEditMode(pathname === '/' ? !editMode : true);
+                if (pathname !== '/') {
+                  router.push('/');
+                }
+              }}
+              title="Customise Dashboard Layout & Sizes"
+              className={`auralis-nav-tab flex w-full items-center rounded-2xl font-medium transition ${
+                editMode && pathname === '/'
+                  ? 'bg-emerald-500/20 text-emerald-200'
+                  : 'text-white/65 hover:bg-white/[0.08] hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal
+                className="auralis-nav-icon shrink-0"
+                style={{ color: editMode && pathname === '/' ? '#34d399' : accentColor }}
+              />
+              {!sidebarCollapsed && <span className="truncate">Customise</span>}
+            </button>
+
             {installPrompt && !isInstalled && (
               <button
                 type="button"
                 onClick={() => void promptInstall()}
                 title="Install App"
-                className="flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/15"
+                className="auralis-nav-tab flex w-full items-center rounded-2xl font-medium text-emerald-300 transition hover:bg-emerald-500/15"
               >
-                <Download size={16} className="shrink-0" />
-                {!sidebarCollapsed && <span>Install App</span>}
+                <Download className="auralis-nav-icon shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">Install App</span>}
               </button>
             )}
 
@@ -233,14 +268,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Link
                 href="/admin"
                 title="Owner Admin"
-                className={`flex items-center gap-3 rounded-2xl px-3 py-2 text-xs font-medium transition ${
+                className={`auralis-nav-tab flex items-center rounded-2xl font-medium transition ${
                   pathname.startsWith('/admin')
                     ? 'bg-white/12 text-white'
                     : 'text-white/55 hover:bg-white/[0.05] hover:text-white'
                 }`}
               >
-                <ShieldCheck size={16} className="shrink-0" style={{ color: accentColor }} />
-                {!sidebarCollapsed && <span>Owner Admin</span>}
+                <ShieldCheck className="auralis-nav-icon shrink-0" style={{ color: accentColor }} />
+                {!sidebarCollapsed && <span className="truncate">Owner Admin</span>}
               </Link>
             )}
 
@@ -248,10 +283,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setFeedbackModalOpen(true)}
               title="Give Feedback"
-              className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-xs font-medium text-white/65 transition hover:bg-white/[0.08] hover:text-white"
+              className="auralis-nav-tab flex w-full items-center rounded-2xl font-medium text-white/65 transition hover:bg-white/[0.08] hover:text-white"
             >
-              <MessageSquarePlus size={16} className="shrink-0" style={{ color: accentColor }} />
-              {!sidebarCollapsed && <span>Give Feedback</span>}
+              <MessageSquarePlus
+                className="auralis-nav-icon shrink-0"
+                style={{ color: accentColor }}
+              />
+              {!sidebarCollapsed && <span className="truncate">Give Feedback</span>}
             </button>
 
             {!sidebarCollapsed && (
@@ -429,7 +467,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Bottom Navigation Bar (< md) */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-white/10 bg-[#0b0b11]/85 px-2 backdrop-blur-2xl md:hidden"
+        className="auralis-bottom-nav fixed inset-x-0 bottom-0 z-30 flex items-center justify-around overflow-hidden border-t border-white/10 bg-[#0b0b11]/85 px-1.5 backdrop-blur-2xl md:hidden"
       >
         {MOBILE_NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -439,7 +477,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               key={item.href}
               href={item.href}
-              className={`relative flex flex-col items-center gap-1 rounded-2xl px-3 py-1.5 text-[10px] font-medium transition ${
+              className={`auralis-bottom-tab relative flex flex-col items-center gap-1 rounded-2xl font-medium transition ${
                 isActive ? 'text-white' : 'text-white/55'
               }`}
             >
@@ -451,11 +489,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 />
               )}
               <Icon
-                size={18}
-                className="relative z-10"
+                className="auralis-nav-icon relative z-10 max-h-7 max-w-7"
                 style={isActive ? { color: accentColor } : undefined}
               />
-              <span className="relative z-10">{item.label}</span>
+              <span className="relative z-10 max-w-[64px] truncate">{item.label}</span>
             </Link>
           );
         })}

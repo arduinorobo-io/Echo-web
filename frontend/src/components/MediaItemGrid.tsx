@@ -42,7 +42,7 @@ export function MediaItemCard({
     >
       <Link
         href={href}
-        className="group flex flex-col rounded-3xl border border-white/10 bg-white/[0.04] p-3 backdrop-blur-xl transition-colors hover:border-white/20 hover:bg-white/[0.08]"
+        className="auralis-card-surface group flex flex-col rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl transition-colors hover:border-white/20 hover:bg-white/[0.08]"
       >
         <div
           className={`relative aspect-square w-full overflow-hidden bg-white/10 ${
@@ -62,10 +62,10 @@ export function MediaItemCard({
           )}
         </div>
         <div className="mt-3 px-0.5">
-          <div className="truncate text-sm font-semibold text-white/95 group-hover:text-white">
+          <div className="auralis-card-title truncate font-semibold text-white/95 group-hover:text-white">
             {item.title}
           </div>
-          <div className="mt-0.5 truncate text-xs text-white/50">{subtitle}</div>
+          <div className="auralis-card-sub mt-0.5 truncate text-white/50">{subtitle}</div>
         </div>
       </Link>
     </motion.div>
@@ -108,7 +108,7 @@ export function SectionShelf({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+      <div className="auralis-card-grid">
         {items.slice(0, 12).map((item, idx) => (
           <MediaItemCard
             key={`${item.type}-${item.type === 'album' ? item.browseId : item.id}-${idx}`}

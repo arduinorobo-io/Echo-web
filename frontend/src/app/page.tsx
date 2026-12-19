@@ -7,6 +7,7 @@ import {
   BarChart3,
   Check,
   Clock,
+  Columns2,
   Compass,
   Edit2,
   Eye,
@@ -15,6 +16,7 @@ import {
   GripVertical,
   History,
   ListMusic,
+  Maximize2,
   Pin,
   Play,
   RefreshCw,
@@ -23,7 +25,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { SectionShelf } from '@/components/MediaItemGrid';
 import { SongActionMenu } from '@/components/SongActionMenu';
 import { SongRow } from '@/components/SongRow';
@@ -35,11 +37,14 @@ import {
   DASHBOARD_MOOD_THEMES,
   QUICK_MOOD_CHIPS,
   useDashboardStore,
+  type CardScalePreset,
   type DashboardDensity,
   type DashboardMoodTheme,
   type DashboardSectionConfig,
   type DashboardSectionId,
   type QuickMoodChipId,
+  type SectionCardSizeMode,
+  type TabSizePreset,
 } from '@/store/useDashboardStore';
 import { useFeedCacheStore } from '@/store/useFeedCacheStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
@@ -60,6 +65,49 @@ function formatShortDurationMs(ms: number): string {
   return `${Math.floor(mins / 60)}h ${mins % 60}m`;
 }
 
+function getSectionCardVars(cardSize: SectionCardSizeMode): CSSProperties {
+  if (cardSize === 'compact') {
+    return {
+      '--auralis-widget-card-width': '136px',
+      '--auralis-widget-card-pad': '8px',
+      '--auralis-widget-card-title': '12px',
+      '--auralis-widget-card-sub': '11px',
+      '--auralis-widget-row-pad': '6px 10px',
+      '--auralis-widget-thumb': '38px',
+    } as CSSProperties;
+  }
+  if (cardSize === 'large') {
+    return {
+      '--auralis-widget-card-width': '216px',
+      '--auralis-widget-card-pad': '16px',
+      '--auralis-widget-card-title': '15px',
+      '--auralis-widget-card-sub': '13px',
+      '--auralis-widget-row-pad': '11px 14px',
+      '--auralis-widget-thumb': '54px',
+    } as CSSProperties;
+  }
+  return {};
+}
+
+const TAB_SIZE_OPTIONS: Array<{ id: TabSizePreset; label: string }> = [
+  { id: 'sm', label: 'S' },
+  { id: 'md', label: 'M' },
+  { id: 'lg', label: 'L' },
+  { id: 'xl', label: 'XL' },
+];
+
+const CARD_SIZE_OPTIONS: Array<{ id: CardScalePreset; label: string }> = [
+  { id: 'sm', label: 'Small' },
+  { id: 'md', label: 'Medium' },
+  { id: 'lg', label: 'Large' },
+];
+
+const WIDGET_SIZE_OPTIONS: Array<{ id: SectionCardSizeMode; label: string }> = [
+  { id: 'compact', label: 'S' },
+  { id: 'default', label: 'M' },
+  { id: 'large', label: 'L' },
+];
+
 export default function HomePage() {
   const user = useAuthStore((s) => s.user);
   const authInitialized = useAuthStore((s) => s.initialized);
@@ -77,13 +125,21 @@ export default function HomePage() {
   const ambientMeshEnabled = useDashboardStore((s) => s.ambientMeshEnabled);
   const editMode = useDashboardStore((s) => s.editMode);
   const activeMoodChip = useDashboardStore((s) => s.activeMoodChip);
+  const iconScale = useDashboardStore((s) => s.iconScale);
+  const tabSize = useDashboardStore((s) => s.tabSize);
+  const cardScale = useDashboardStore((s) => s.cardScale);
 
   const toggleEditMode = useDashboardStore((s) => s.toggleEditMode);
   const moveSection = useDashboardStore((s) => s.moveSection);
   const toggleSectionVisibility = useDashboardStore((s) => s.toggleSectionVisibility);
+  const setSectionWidth = useDashboardStore((s) => s.setSectionWidth);
+  const setSectionCardSize = useDashboardStore((s) => s.setSectionCardSize);
   const setDensity = useDashboardStore((s) => s.setDensity);
   const setMoodTheme = useDashboardStore((s) => s.setMoodTheme);
   const toggleAmbientMesh = useDashboardStore((s) => s.toggleAmbientMesh);
+  const setIconScale = useDashboardStore((s) => s.setIconScale);
+  const setTabSize = useDashboardStore((s) => s.setTabSize);
+  const setCardScale = useDashboardStore((s) => s.setCardScale);
   const setActiveMoodChip = useDashboardStore((s) => s.setActiveMoodChip);
   const resetDashboard = useDashboardStore((s) => s.resetDashboard);
 
@@ -238,12 +294,15 @@ export default function HomePage() {
     return data?.charts.global?.slice(0, 10) ?? [];
   })();
 
-  const renderSectionContent = (id: DashboardSectionId) => {
+  const renderSectionContent = (sec: DashboardSectionConfig) => {
+    const id = sec.id;
+    const isHalf = sec.width === 'half';
+
     switch (id) {
       case 'mood_chips':
         return (
           <section className="space-y-4">
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <div className="flex max-w-full items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
               {QUICK_MOOD_CHIPS.map((chip) => {
                 const isActive = activeMoodChip === chip.id;
                 return (
@@ -251,7 +310,7 @@ export default function HomePage() {
                     key={chip.id}
                     type="button"
                     onClick={() => setActiveMoodChip(chip.id as QuickMoodChipId)}
-                    className={`shrink-0 rounded-full border px-4 py-1.5 text-xs font-semibold transition ${
+                    className={`auralis-mood-tab inline-flex shrink-0 items-center rounded-full border font-semibold transition ${
                       isActive
                         ? 'border-transparent text-black shadow-lg'
                         : 'border-white/12 bg-white/[0.05] text-white/75 hover:border-white/25 hover:bg-white/[0.1] hover:text-white'
@@ -289,20 +348,20 @@ export default function HomePage() {
                       className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold text-black"
                       style={{ backgroundColor: accentColor }}
                     >
-                      <Play size={12} fill="currentColor" />
+                      <Play className="auralis-icon-sm" fill="currentColor" />
                       <span>Play Vibe</span>
                     </button>
                   )}
                 </div>
 
                 {moodLoading && activeMoodTracks.length === 0 ? (
-                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                  <div className={`grid grid-cols-1 gap-2 ${isHalf ? '' : 'md:grid-cols-2'}`}>
                     {Array.from({ length: 6 }).map((_, i) => (
                       <div key={i} className="h-14 rounded-2xl bg-white/[0.05] animate-pulse" />
                     ))}
                   </div>
                 ) : activeMoodTracks.length > 0 ? (
-                  <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                  <div className={`grid grid-cols-1 gap-2 ${isHalf ? '' : 'lg:grid-cols-2'}`}>
                     {activeMoodTracks.slice(0, 8).map((song, idx) => (
                       <SongRow
                         key={`${song.id}-${idx}`}
@@ -326,15 +385,17 @@ export default function HomePage() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35 }}
-            className="grid gap-5 lg:grid-cols-3"
+            className={`grid gap-5 ${isHalf ? 'grid-cols-1' : 'lg:grid-cols-3'}`}
           >
             <div
-              className={`flex flex-col justify-between rounded-[2rem] border ${themePreset.glassClass} ${densityClasses.cardPad} backdrop-blur-2xl lg:col-span-2`}
+              className={`flex flex-col justify-between rounded-[2rem] border ${themePreset.glassClass} ${densityClasses.cardPad} backdrop-blur-2xl ${
+                isHalf ? '' : 'lg:col-span-2'
+              }`}
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1 text-[11px] font-medium text-white/75">
-                    <Sparkles size={12} style={{ color: accentColor }} />
+                    <Sparkles className="auralis-icon-sm" style={{ color: accentColor }} />
                     <span>{MOOD_THEMES[detectedMood].tagline}</span>
                   </div>
                   {data && (
@@ -345,7 +406,7 @@ export default function HomePage() {
                       title="Refresh recommendations"
                       className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] text-white/60 transition hover:bg-white/12 hover:text-white disabled:opacity-45"
                     >
-                      <RefreshCw size={11} className={refreshing ? 'animate-spin' : ''} />
+                      <RefreshCw className={`auralis-icon-sm ${refreshing ? 'animate-spin' : ''}`} />
                       <span>{refreshing ? 'Syncing' : 'Refresh'}</span>
                     </button>
                   )}
@@ -369,7 +430,7 @@ export default function HomePage() {
                     onClick={() => void playTrack(quickPickSongs[0], quickPickSongs, 0)}
                     className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition hover:scale-[1.02]"
                   >
-                    <Play size={14} fill="currentColor" />
+                    <Play className="auralis-icon-sm" fill="currentColor" />
                     <span>{data?.personalized ? 'Play My Taste Mix' : 'Play Trending Mix'}</span>
                   </button>
                 )}
@@ -377,7 +438,7 @@ export default function HomePage() {
                   href="/ai"
                   className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2.5 text-xs font-medium text-white/85 transition hover:bg-white/[0.12]"
                 >
-                  <Wand2 size={14} style={{ color: accentColor }} />
+                  <Wand2 className="auralis-icon-sm" style={{ color: accentColor }} />
                   <span>Generate AI Playlist</span>
                 </Link>
                 <Link
@@ -395,7 +456,7 @@ export default function HomePage() {
             >
               <div className="flex items-start justify-between">
                 <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg transition duration-300 group-hover:scale-105">
-                  <Flame size={22} fill="currentColor" />
+                  <Flame className="auralis-nav-icon" fill="currentColor" />
                 </span>
                 <span className="rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/70">
                   Endless Feed
@@ -417,7 +478,7 @@ export default function HomePage() {
           return (
             <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 text-xs text-white/50">
               <div className="flex items-center gap-2 font-semibold text-white/75">
-                <History size={14} />
+                <History className="auralis-icon-sm" />
                 <span>Recently Played</span>
               </div>
               <p className="mt-1">Play songs to populate your Recently Played shelf automatically.</p>
@@ -441,21 +502,23 @@ export default function HomePage() {
                 Play All
               </button>
             </div>
-            <div className={`grid gap-3 ${densityClasses.gridCols}`}>
+            <div className="auralis-card-grid">
               {recentSongs.slice(0, density === 'compact' ? 6 : 4).map((song, idx) => (
                 <div
                   key={`${song.id}-${idx}`}
                   onClick={() => void playTrack(song, recentSongs, idx)}
-                  className={`group flex cursor-pointer items-center gap-3 rounded-2xl border ${themePreset.glassClass} p-2.5 backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.09]`}
+                  className={`auralis-row-surface group flex cursor-pointer items-center gap-3 rounded-2xl border ${themePreset.glassClass} backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.09]`}
                 >
                   <img
                     src={upgradeThumbnail(song.thumbnail, 160)}
                     alt={song.title}
-                    className="h-12 w-12 shrink-0 rounded-xl bg-white/10 object-cover"
+                    className="auralis-row-thumb shrink-0 rounded-xl bg-white/10 object-cover"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold text-white">{song.title}</div>
-                    <div className="truncate text-[11px] text-white/50">
+                    <div className="auralis-card-title truncate font-semibold text-white">
+                      {song.title}
+                    </div>
+                    <div className="auralis-card-sub truncate text-white/50">
                       {song.artists.map((a) => a.name).join(', ')}
                     </div>
                   </div>
@@ -486,14 +549,14 @@ export default function HomePage() {
               </h2>
             </div>
 
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className={`grid gap-4 ${isHalf ? 'grid-cols-1' : 'md:grid-cols-3'}`}>
               {data.dailyMixes.slice(0, 3).map((mix) => (
                 <div
                   key={mix.id}
-                  className={`group flex flex-col justify-between rounded-3xl border ${themePreset.glassClass} p-4 backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.08]`}
+                  className={`auralis-card-surface group flex flex-col justify-between rounded-3xl border ${themePreset.glassClass} backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.08]`}
                 >
                   <div className="flex items-start gap-3.5">
-                    <div className="grid h-16 w-16 shrink-0 grid-cols-2 gap-0.5 overflow-hidden rounded-2xl bg-white/10">
+                    <div className="auralis-row-thumb grid shrink-0 grid-cols-2 gap-0.5 overflow-hidden rounded-2xl bg-white/10">
                       {mix.songs.slice(0, 4).map((s, idx) => (
                         <img
                           key={`${s.id}-${idx}`}
@@ -507,8 +570,8 @@ export default function HomePage() {
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
                         {mix.vibe}
                       </div>
-                      <h3 className="truncate text-sm font-bold text-white">{mix.title}</h3>
-                      <p className="mt-0.5 line-clamp-2 text-xs text-white/55">{mix.subtitle}</p>
+                      <h3 className="auralis-card-title truncate font-bold text-white">{mix.title}</h3>
+                      <p className="auralis-card-sub mt-0.5 line-clamp-2 text-white/55">{mix.subtitle}</p>
                     </div>
                   </div>
 
@@ -520,7 +583,7 @@ export default function HomePage() {
                       className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-black shadow transition hover:scale-105"
                       style={{ backgroundColor: accentColor }}
                     >
-                      <Play size={12} fill="currentColor" />
+                      <Play className="auralis-icon-sm" fill="currentColor" />
                       <span>Play Mix</span>
                     </button>
                   </div>
@@ -534,7 +597,7 @@ export default function HomePage() {
         return (
           <div className={densityClasses.stack}>
             {loading ? (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className={`grid grid-cols-1 gap-3 ${isHalf ? '' : 'md:grid-cols-2'}`}>
                 {Array.from({ length: 8 }).map((_, i) => (
                   <div key={i} className="h-16 rounded-2xl bg-white/[0.05] animate-pulse" />
                 ))}
@@ -561,7 +624,11 @@ export default function HomePage() {
                       Play Queue
                     </button>
                   </div>
-                  <div className={`grid grid-cols-1 gap-2 rounded-3xl border ${themePreset.glassClass} p-3 backdrop-blur-xl lg:grid-cols-2`}>
+                  <div
+                    className={`grid grid-cols-1 gap-2 rounded-3xl border ${themePreset.glassClass} p-3 backdrop-blur-xl ${
+                      isHalf ? '' : 'lg:grid-cols-2'
+                    }`}
+                  >
                     {quickPickSongs.slice(0, density === 'compact' ? 8 : 10).map((song, idx) => (
                       <SongRow
                         key={`${song.id}-${idx}`}
@@ -583,12 +650,12 @@ export default function HomePage() {
               />
             )}
 
-            {data?.youtubeSections.map((sec, idx) => (
+            {data?.youtubeSections.map((secItem, idx) => (
               <SectionShelf
-                key={`${sec.title}-${idx}`}
-                title={sec.title}
-                subtitle={sec.label}
-                items={sec.items}
+                key={`${secItem.title}-${idx}`}
+                title={secItem.title}
+                subtitle={secItem.label}
+                items={secItem.items}
               />
             ))}
           </div>
@@ -600,7 +667,7 @@ export default function HomePage() {
           return (
             <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 text-xs text-white/50">
               <div className="flex items-center gap-2 font-semibold text-white/75">
-                <Pin size={14} />
+                <Pin className="auralis-icon-sm" />
                 <span>Pinned &amp; Speed Dial</span>
               </div>
               <p className="mt-1">Create playlists or pin albums/artists to Speed Dial to see them here.</p>
@@ -612,7 +679,7 @@ export default function HomePage() {
             {speedDial.length > 0 && (
               <div className="space-y-3">
                 <h2 className="text-xl font-bold tracking-tight text-white">Speed Dial</h2>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                <div className="auralis-card-grid">
                   {speedDial.slice(0, 6).map((item) => {
                     const href =
                       item.type === 'ALBUM'
@@ -636,17 +703,19 @@ export default function HomePage() {
                       : null;
 
                     const inner = (
-                      <div className={`group flex items-center gap-2.5 rounded-2xl border ${themePreset.glassClass} p-2.5 backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.09]`}>
+                      <div className={`auralis-row-surface group flex items-center gap-2.5 rounded-2xl border ${themePreset.glassClass} backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.09]`}>
                         <img
                           src={upgradeThumbnail(item.thumbnail_url, 160)}
                           alt={item.title}
-                          className={`h-11 w-11 shrink-0 bg-white/10 object-cover ${
+                          className={`auralis-row-thumb shrink-0 bg-white/10 object-cover ${
                             item.type === 'ARTIST' ? 'rounded-full' : 'rounded-xl'
                           }`}
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-semibold text-white">{item.title}</div>
-                          <div className="truncate text-[11px] text-white/50">
+                          <div className="auralis-card-title truncate font-semibold text-white">
+                            {item.title}
+                          </div>
+                          <div className="auralis-card-sub truncate text-white/50">
                             {item.subtitle || item.type.toLowerCase()}
                           </div>
                         </div>
@@ -688,27 +757,29 @@ export default function HomePage() {
                     View All
                   </Link>
                 </div>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
+                <div className="auralis-card-grid">
                   {playlists.slice(0, 5).map((pl) => (
                     <Link
                       key={pl.id}
                       href={`/playlist/${encodeURIComponent(pl.id)}`}
-                      className={`group flex items-center gap-3 rounded-2xl border ${themePreset.glassClass} p-2.5 backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.09]`}
+                      className={`auralis-row-surface group flex items-center gap-3 rounded-2xl border ${themePreset.glassClass} backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.09]`}
                     >
                       {pl.thumbnail_url ? (
                         <img
                           src={upgradeThumbnail(pl.thumbnail_url, 160)}
                           alt={pl.name}
-                          className="h-11 w-11 shrink-0 rounded-xl bg-white/10 object-cover"
+                          className="auralis-row-thumb shrink-0 rounded-xl bg-white/10 object-cover"
                         />
                       ) : (
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white/40">
-                          <ListMusic size={16} />
+                        <div className="auralis-row-thumb flex shrink-0 items-center justify-center rounded-xl bg-white/10 text-white/40">
+                          <ListMusic className="auralis-icon-sm" />
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold text-white">{pl.name}</div>
-                        <div className="truncate text-[10px] text-white/45">Playlist</div>
+                        <div className="auralis-card-title truncate font-semibold text-white">
+                          {pl.name}
+                        </div>
+                        <div className="auralis-card-sub truncate text-white/45">Playlist</div>
                       </div>
                     </Link>
                   ))}
@@ -724,7 +795,7 @@ export default function HomePage() {
           return (
             <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5 text-xs text-white/50">
               <div className="flex items-center gap-2 font-semibold text-white/75">
-                <Compass size={14} />
+                <Compass className="auralis-icon-sm" />
                 <span>Discovery Radar</span>
               </div>
               <p className="mt-1">Connect Spotify or listen to a few tracks to unlock Discovery Radar.</p>
@@ -749,29 +820,29 @@ export default function HomePage() {
 
       case 'mini_stats':
         return (
-          <section className={`rounded-3xl border ${themePreset.glassClass} p-5 backdrop-blur-2xl`}>
+          <section className={`auralis-card-surface rounded-3xl border ${themePreset.glassClass} backdrop-blur-2xl`}>
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div
-                  className="flex h-11 w-11 items-center justify-center rounded-2xl text-black shadow"
+                  className="auralis-row-thumb flex items-center justify-center rounded-2xl text-black shadow"
                   style={{ backgroundColor: accentColor }}
                 >
-                  <BarChart3 size={18} />
+                  <BarChart3 className="auralis-icon-sm" />
                 </div>
                 <div>
                   <div className="text-[10px] font-semibold uppercase tracking-widest text-white/45">
                     Listening Snapshot
                   </div>
-                  <h2 className="text-base font-bold text-white">
+                  <h2 className="auralis-card-title font-bold text-white">
                     {formatShortDurationMs(activeStats.totalPlayTimeMs)} listened •{' '}
                     {activeStats.totalCompletedPlays} completed plays
                   </h2>
                 </div>
               </div>
 
-              <div className="flex items-center gap-4 text-xs text-white/70">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-white/70">
                 <span className="inline-flex items-center gap-1.5">
-                  <Clock size={13} style={{ color: accentColor }} />
+                  <Clock className="auralis-icon-sm" style={{ color: accentColor }} />
                   <span>Top Artist: {activeStats.topArtists[0]?.artist ?? 'Play tracks to unlock'}</span>
                 </span>
                 <Link
@@ -905,6 +976,65 @@ export default function HomePage() {
                 <span>Ambient Mesh: {ambientMeshEnabled ? 'On' : 'Off'}</span>
               </button>
             </div>
+
+            {/* Live Tab, Icon & Card Sizing Row */}
+            <div className="flex flex-wrap items-center gap-4 border-t border-white/10 pt-3 text-xs">
+              {/* Tab Size */}
+              <div className="flex items-center gap-1.5">
+                <span className="text-white/50">Tab Size:</span>
+                <div className="inline-flex rounded-full border border-white/12 bg-white/[0.04] p-0.5">
+                  {TAB_SIZE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTabSize(opt.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                        tabSize === opt.id ? 'bg-white text-black' : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Icon Size Slider */}
+              <div className="flex items-center gap-2">
+                <span className="text-white/50">Icon Size:</span>
+                <input
+                  type="range"
+                  min={0.8}
+                  max={1.4}
+                  step={0.05}
+                  value={iconScale}
+                  onChange={(e) => setIconScale(Number.parseFloat(e.target.value))}
+                  aria-label="Icon Size"
+                  className="h-1.5 w-24 cursor-pointer accent-white sm:w-28"
+                />
+                <span className="w-10 text-right text-[11px] font-semibold tabular-nums text-white/80">
+                  {Math.round(iconScale * 100)}%
+                </span>
+              </div>
+
+              {/* Global Card Size */}
+              <div className="flex items-center gap-1.5">
+                <span className="text-white/50">Card Size:</span>
+                <div className="inline-flex rounded-full border border-white/12 bg-white/[0.04] p-0.5">
+                  {CARD_SIZE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCardScale(opt.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                        cardScale === opt.id ? 'bg-white text-black' : 'text-white/65 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -928,69 +1058,118 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Render Dashboard Widgets in Custom Saved Order */}
-      {visibleSections.map((sec) => {
-        const fullIdx = sections.findIndex((s) => s.id === sec.id);
-        const content = renderSectionContent(sec.id);
-        if (!content) return null;
+      {/* Render Dashboard Widgets in Responsive Grid */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {visibleSections.map((sec) => {
+          const fullIdx = sections.findIndex((s) => s.id === sec.id);
+          const content = renderSectionContent(sec);
+          if (!content) return null;
 
-        if (!editMode) {
-          return <div key={sec.id}>{content}</div>;
-        }
+          const colSpanClass = sec.width === 'half' ? 'lg:col-span-1' : 'lg:col-span-2';
+          const widgetStyle = getSectionCardVars(sec.cardSize);
 
-        return (
-          <div
-            key={sec.id}
-            draggable
-            onDragStart={() => setDragIndex(fullIdx)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={() => {
-              if (dragIndex !== null && dragIndex !== fullIdx) {
-                moveSection(dragIndex, fullIdx);
-              }
-              setDragIndex(null);
-            }}
-            className="relative rounded-[2rem] border border-dashed border-white/25 bg-white/[0.02] p-3 transition"
-          >
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-black/35 px-3 py-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-white/85">
-                <GripVertical size={15} className="cursor-grab text-white/45" />
-                <span>{sec.label}</span>
+          if (!editMode) {
+            return (
+              <div key={sec.id} className={`min-w-0 ${colSpanClass}`} style={widgetStyle}>
+                {content}
               </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={fullIdx === 0}
-                  onClick={() => moveSection(fullIdx, fullIdx - 1)}
-                  title="Move up"
-                  className="rounded-full p-1.5 text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-30"
-                >
-                  <ArrowUp size={13} />
-                </button>
-                <button
-                  type="button"
-                  disabled={fullIdx === sections.length - 1}
-                  onClick={() => moveSection(fullIdx, fullIdx + 1)}
-                  title="Move down"
-                  className="rounded-full p-1.5 text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-30"
-                >
-                  <ArrowDown size={13} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleSectionVisibility(sec.id)}
-                  title="Hide section"
-                  className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/85 hover:bg-red-500/20 hover:text-red-200"
-                >
-                  <Eye size={13} />
-                  <span>Hide</span>
-                </button>
+            );
+          }
+
+          return (
+            <div
+              key={sec.id}
+              draggable
+              onDragStart={() => setDragIndex(fullIdx)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={() => {
+                if (dragIndex !== null && dragIndex !== fullIdx) {
+                  moveSection(dragIndex, fullIdx);
+                }
+                setDragIndex(null);
+              }}
+              style={widgetStyle}
+              className={`relative min-w-0 rounded-[2rem] border border-dashed border-white/25 bg-white/[0.02] p-3 transition ${colSpanClass}`}
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-black/35 px-3 py-1.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white/85">
+                  <GripVertical size={15} className="cursor-grab text-white/45" />
+                  <span>{sec.label}</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Width Toggle (Desktop Half / Full) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSectionWidth(sec.id, sec.width === 'half' ? 'full' : 'half')
+                    }
+                    title="Toggle desktop column width (Half / Full)"
+                    className={`hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition lg:inline-flex ${
+                      sec.width === 'half'
+                        ? 'bg-sky-400/20 text-sky-200 ring-1 ring-sky-400/35'
+                        : 'bg-white/10 text-white/80 hover:bg-white/15'
+                    }`}
+                  >
+                    {sec.width === 'half' ? <Columns2 size={12} /> : <Maximize2 size={12} />}
+                    <span>{sec.width === 'half' ? 'Half' : 'Full'}</span>
+                  </button>
+
+                  {/* Per-Widget Size Pill (S / M / L) */}
+                  <div
+                    className="inline-flex rounded-full border border-white/10 bg-white/[0.04] p-0.5"
+                    title="Widget Card Size"
+                  >
+                    {WIDGET_SIZE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSectionCardSize(sec.id, opt.id)}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                          sec.cardSize === opt.id
+                            ? 'bg-white text-black'
+                            : 'text-white/60 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={fullIdx === 0}
+                    onClick={() => moveSection(fullIdx, fullIdx - 1)}
+                    title="Move up"
+                    className="rounded-full p-1.5 text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-30"
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={fullIdx === sections.length - 1}
+                    onClick={() => moveSection(fullIdx, fullIdx + 1)}
+                    title="Move down"
+                    className="rounded-full p-1.5 text-white/65 hover:bg-white/10 hover:text-white disabled:opacity-30"
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleSectionVisibility(sec.id)}
+                    title="Hide section"
+                    className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/85 hover:bg-red-500/20 hover:text-red-200"
+                  >
+                    <Eye size={13} />
+                    <span>Hide</span>
+                  </button>
+                </div>
               </div>
+              {content}
             </div>
-            {content}
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
 
       {/* Hidden Widgets Restore Bar in Edit Mode */}
       {editMode && hiddenSections.length > 0 && (

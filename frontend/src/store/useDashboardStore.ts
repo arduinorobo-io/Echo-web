@@ -15,6 +15,10 @@ export type DashboardSectionId =
   | 'mini_stats';
 
 export type DashboardDensity = 'compact' | 'comfortable' | 'cozy';
+export type TabSizePreset = 'sm' | 'md' | 'lg' | 'xl';
+export type CardScalePreset = 'sm' | 'md' | 'lg';
+export type SectionWidthMode = 'half' | 'full';
+export type SectionCardSizeMode = 'compact' | 'default' | 'large';
 
 export type DashboardMoodTheme =
   | 'adaptive'
@@ -36,17 +40,19 @@ export interface DashboardSectionConfig {
   id: DashboardSectionId;
   label: string;
   visible: boolean;
+  width: SectionWidthMode;
+  cardSize: SectionCardSizeMode;
 }
 
 export const DEFAULT_DASHBOARD_SECTIONS: DashboardSectionConfig[] = [
-  { id: 'mood_chips', label: 'Mood & Activity', visible: true },
-  { id: 'quick_resume', label: 'Quick Resume & Music Flow', visible: true },
-  { id: 'recently_played', label: 'Recently Played', visible: true },
-  { id: 'daily_mixes', label: 'Daily Vibe Mixes', visible: true },
-  { id: 'trending_now', label: 'Trending & Quick Picks', visible: true },
-  { id: 'pinned_playlists', label: 'Pinned & Speed Dial', visible: true },
-  { id: 'discovery_radar', label: 'Discovery Radar', visible: true },
-  { id: 'mini_stats', label: 'Listening Snapshot', visible: true },
+  { id: 'mood_chips', label: 'Mood & Activity', visible: true, width: 'full', cardSize: 'default' },
+  { id: 'quick_resume', label: 'Quick Resume & Music Flow', visible: true, width: 'full', cardSize: 'default' },
+  { id: 'recently_played', label: 'Recently Played', visible: true, width: 'full', cardSize: 'default' },
+  { id: 'daily_mixes', label: 'Daily Vibe Mixes', visible: true, width: 'full', cardSize: 'default' },
+  { id: 'trending_now', label: 'Trending & Quick Picks', visible: true, width: 'full', cardSize: 'default' },
+  { id: 'pinned_playlists', label: 'Pinned & Speed Dial', visible: true, width: 'full', cardSize: 'default' },
+  { id: 'discovery_radar', label: 'Discovery Radar', visible: true, width: 'full', cardSize: 'default' },
+  { id: 'mini_stats', label: 'Listening Snapshot', visible: true, width: 'full', cardSize: 'default' },
 ];
 
 export const DASHBOARD_MOOD_THEMES: Record<
@@ -129,9 +135,29 @@ interface PersistedDashboardConfig {
   density: DashboardDensity;
   moodTheme: DashboardMoodTheme;
   ambientMeshEnabled: boolean;
+  iconScale: number;
+  tabSize: TabSizePreset;
+  cardScale: CardScalePreset;
 }
 
-function mergeWithDefaultSections(raw?: DashboardSectionConfig[]): DashboardSectionConfig[] {
+function clampIconScale(raw?: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 1.0;
+  const clamped = Math.min(1.4, Math.max(0.8, num));
+  return Math.round(clamped * 20) / 20;
+}
+
+function normalizeTabSize(raw?: unknown, fallback: TabSizePreset = 'md'): TabSizePreset {
+  return raw === 'sm' || raw === 'md' || raw === 'lg' || raw === 'xl' ? raw : fallback;
+}
+
+function normalizeCardScale(raw?: unknown, fallback: CardScalePreset = 'md'): CardScalePreset {
+  return raw === 'sm' || raw === 'md' || raw === 'lg' ? raw : fallback;
+}
+
+function mergeWithDefaultSections(
+  raw?: Array<Partial<DashboardSectionConfig>>,
+): DashboardSectionConfig[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     return DEFAULT_DASHBOARD_SECTIONS.map((s) => ({ ...s }));
   }
@@ -151,6 +177,13 @@ function mergeWithDefaultSections(raw?: DashboardSectionConfig[]): DashboardSect
       id,
       label: typeof item.label === 'string' && item.label.trim() ? item.label : def.label,
       visible: typeof item.visible === 'boolean' ? item.visible : def.visible,
+      width: item.width === 'half' || item.width === 'full' ? item.width : def.width,
+      cardSize:
+        item.cardSize === 'compact' ||
+        item.cardSize === 'default' ||
+        item.cardSize === 'large'
+          ? item.cardSize
+          : def.cardSize,
     });
   }
 
@@ -196,15 +229,23 @@ interface DashboardState {
   moodTheme: DashboardMoodTheme;
   ambientMeshEnabled: boolean;
   activeMoodChip: QuickMoodChipId;
+  iconScale: number;
+  tabSize: TabSizePreset;
+  cardScale: CardScalePreset;
 
   hydrateFromStorage: () => void;
   applyRemotePreferences: (musicFlowPrefs?: Record<string, unknown> | null) => void;
   toggleEditMode: (force?: boolean) => void;
   moveSection: (fromIndex: number, toIndex: number) => void;
   toggleSectionVisibility: (id: DashboardSectionId) => void;
+  setSectionWidth: (id: DashboardSectionId, width: SectionWidthMode) => void;
+  setSectionCardSize: (id: DashboardSectionId, cardSize: SectionCardSizeMode) => void;
   setDensity: (density: DashboardDensity) => void;
   setMoodTheme: (theme: DashboardMoodTheme) => void;
   toggleAmbientMesh: (force?: boolean) => void;
+  setIconScale: (scale: number) => void;
+  setTabSize: (size: TabSizePreset) => void;
+  setCardScale: (size: CardScalePreset) => void;
   setActiveMoodChip: (chip: QuickMoodChipId) => void;
   resetDashboard: () => void;
 }
@@ -215,6 +256,9 @@ function persistSnapshot(get: () => DashboardState): void {
     density: get().density,
     moodTheme: get().moodTheme,
     ambientMeshEnabled: get().ambientMeshEnabled,
+    iconScale: get().iconScale,
+    tabSize: get().tabSize,
+    cardScale: get().cardScale,
   };
   saveToLocal(snapshot);
   void syncToSupabasePrefs(snapshot);
@@ -228,6 +272,9 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
   moodTheme: 'adaptive',
   ambientMeshEnabled: true,
   activeMoodChip: 'all',
+  iconScale: 1.0,
+  tabSize: 'md',
+  cardScale: 'md',
 
   hydrateFromStorage: () => {
     if (typeof window === 'undefined' || get().hydrated) return;
@@ -250,6 +297,9 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
               : 'adaptive',
           ambientMeshEnabled:
             typeof parsed.ambientMeshEnabled === 'boolean' ? parsed.ambientMeshEnabled : true,
+          iconScale: parsed.iconScale !== undefined ? clampIconScale(parsed.iconScale) : 1.0,
+          tabSize: normalizeTabSize(parsed.tabSize, 'md'),
+          cardScale: normalizeCardScale(parsed.cardScale, 'md'),
         });
         return;
       }
@@ -281,6 +331,10 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         typeof remote.ambientMeshEnabled === 'boolean'
           ? remote.ambientMeshEnabled
           : get().ambientMeshEnabled,
+      iconScale:
+        remote.iconScale !== undefined ? clampIconScale(remote.iconScale) : get().iconScale,
+      tabSize: normalizeTabSize(remote.tabSize, get().tabSize),
+      cardScale: normalizeCardScale(remote.cardScale, get().cardScale),
     };
     set(nextCfg);
     saveToLocal(nextCfg);
@@ -318,6 +372,20 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     persistSnapshot(get);
   },
 
+  setSectionWidth: (id, width) => {
+    set((s) => ({
+      sections: s.sections.map((sec) => (sec.id === id ? { ...sec, width } : sec)),
+    }));
+    persistSnapshot(get);
+  },
+
+  setSectionCardSize: (id, cardSize) => {
+    set((s) => ({
+      sections: s.sections.map((sec) => (sec.id === id ? { ...sec, cardSize } : sec)),
+    }));
+    persistSnapshot(get);
+  },
+
   setDensity: (density) => {
     set({ density });
     persistSnapshot(get);
@@ -335,6 +403,21 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     persistSnapshot(get);
   },
 
+  setIconScale: (scale) => {
+    set({ iconScale: clampIconScale(scale) });
+    persistSnapshot(get);
+  },
+
+  setTabSize: (tabSize) => {
+    set({ tabSize: normalizeTabSize(tabSize, 'md') });
+    persistSnapshot(get);
+  },
+
+  setCardScale: (cardScale) => {
+    set({ cardScale: normalizeCardScale(cardScale, 'md') });
+    persistSnapshot(get);
+  },
+
   setActiveMoodChip: (activeMoodChip) => set({ activeMoodChip }),
 
   resetDashboard: () => {
@@ -343,6 +426,9 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       density: 'comfortable',
       moodTheme: 'adaptive',
       ambientMeshEnabled: true,
+      iconScale: 1.0,
+      tabSize: 'md',
+      cardScale: 'md',
     };
     set(defaults);
     persistSnapshot(get);
