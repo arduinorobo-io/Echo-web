@@ -34,6 +34,7 @@ import {
 import { api } from '@/lib/api';
 import { formatArtists, upgradeThumbnail } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useFeedCacheStore } from '@/store/useFeedCacheStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { useOfflineStore } from '@/store/useOfflineStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
@@ -46,7 +47,10 @@ import { AuthModal, CommandPaletteModal, FeedbackModal } from './Modals';
 import { MoodPill } from './MoodPill';
 import { NowPlayingCinema } from './NowPlayingCinema';
 import { PlayerBar } from './PlayerBar';
+import { RepeatToggleButton } from './RepeatButton';
 import { RightDrawer } from './RightDrawer';
+import { SongActionMenu } from './SongActionMenu';
+import { PlaylistPickerModal, ToastViewport } from './ToastViewport';
 
 const MOBILE_NAV_ITEMS = [
   { href: '/', label: 'Home', icon: Home },
@@ -103,12 +107,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const toggleLike = useLibraryStore((s) => s.toggleLike);
 
   useEffect(() => {
+    useFeedCacheStore.getState().hydrateFromStorage();
+    usePlayerStore.getState().hydratePreferences();
     const unsubAuth = initAuth();
     const unsubPwa = initPwa();
     void refreshOffline();
     const apiUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, '');
     if (apiUrl) {
-      void fetch(`${apiUrl}/api/home`).catch(() => {});
+      void fetch(`${apiUrl}/health`).catch(() => {});
     }
     return () => {
       unsubAuth();
@@ -360,6 +366,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 size={16}
                 onClick={() => void toggleLike(currentTrack)}
               />
+              <RepeatToggleButton size={14} className="p-1.5" />
               <button
                 type="button"
                 onClick={togglePlay}
@@ -380,6 +387,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <SkipForward size={16} fill="currentColor" />
               </button>
+              <SongActionMenu track={currentTrack} size={15} />
             </div>
             {/* Thin live progress bar */}
             <div className="mt-1.5 h-[2px] w-full overflow-hidden rounded-full bg-white/15">
@@ -442,6 +450,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <CommandPaletteModal />
       <AuthModal />
       <FeedbackModal />
+      <PlaylistPickerModal />
+      <ToastViewport />
     </div>
   );
 }

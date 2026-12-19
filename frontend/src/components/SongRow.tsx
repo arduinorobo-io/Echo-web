@@ -1,13 +1,14 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import { ListPlus, Pause, Play, Plus } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 import Link from 'next/link';
 import { formatArtists, formatDuration, upgradeThumbnail, type SongItem } from '@/lib/types';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { HeartBurstButton } from './HeartBurstButton';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
+import { SongActionMenu } from './SongActionMenu';
 
 interface SongRowProps {
   song: SongItem;
@@ -43,7 +44,6 @@ export function SongRow({ song, index, queue, showIndex = true }: SongRowProps) 
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
-  const addToQueue = usePlayerStore((s) => s.addToQueue);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
 
   const likedIds = useLibraryStore((s) => s.likedIds);
@@ -168,20 +168,13 @@ export function SongRow({ song, index, queue, showIndex = true }: SongRowProps) 
             void toggleLike(song);
           }}
         />
-        <span className="opacity-0 transition group-hover:opacity-100">
+        <span className="hidden opacity-0 transition group-hover:opacity-100 sm:inline-flex">
           <OfflineDownloadButton song={song} size={14} />
         </span>
-        <button
-          type="button"
-          onClick={() => addToQueue(song)}
-          title="Add to queue"
-          className="rounded-full p-1.5 text-white/45 opacity-0 transition hover:bg-white/10 hover:text-white group-hover:opacity-100"
-        >
-          <ListPlus size={15} />
-        </button>
-        <span className="w-11 text-right text-xs tabular-nums text-white/45">
+        <span className="hidden w-11 text-right text-xs tabular-nums text-white/45 sm:inline-block">
           {formatDuration(song.duration)}
         </span>
+        <SongActionMenu track={song} size={15} alwaysVisible />
       </div>
     </motion.div>
   );
@@ -200,7 +193,6 @@ export function SongCard({
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
-  const addToQueue = usePlayerStore((s) => s.addToQueue);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
 
   const isCurrent = currentTrack?.id === song.id;
@@ -247,8 +239,8 @@ export function SongCard({
         </div>
       </div>
 
-      <div className="mt-3 flex items-start justify-between gap-2 px-0.5">
-        <div className="min-w-0">
+      <div className="mt-3 flex items-start justify-between gap-1.5 px-0.5">
+        <div className="min-w-0 flex-1">
           <div
             className="truncate text-sm font-semibold"
             style={{ color: isCurrent ? accentColor : 'rgba(255,255,255,0.94)' }}
@@ -257,14 +249,7 @@ export function SongCard({
           </div>
           <div className="mt-0.5 truncate text-xs text-white/55">{formatArtists(song.artists)}</div>
         </div>
-        <button
-          type="button"
-          onClick={() => addToQueue(song)}
-          title="Add to queue"
-          className="mt-0.5 shrink-0 rounded-full p-1 text-white/40 transition hover:bg-white/10 hover:text-white"
-        >
-          <Plus size={14} />
-        </button>
+        <SongActionMenu track={song} size={15} alwaysVisible className="mt-0.5 shrink-0" />
       </div>
     </motion.div>
   );

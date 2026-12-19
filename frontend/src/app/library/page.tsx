@@ -1,8 +1,8 @@
 'use client';
 
-import { DownloadCloud, Heart, Library as LibraryIcon, ListMusic, Plus, Trash2 } from 'lucide-react';
+import { DownloadCloud, Heart, Library as LibraryIcon, ListMusic, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SongRow } from '@/components/SongRow';
 import { api } from '@/lib/api';
 import { upgradeThumbnail, type SongItem } from '@/lib/types';
@@ -18,8 +18,10 @@ export default function LibraryPage() {
   const likedSongs = useLibraryStore((s) => s.likedSongs);
   const librarySongs = useLibraryStore((s) => s.librarySongs);
   const playlists = useLibraryStore((s) => s.playlists);
+  const loading = useLibraryStore((s) => s.loading);
   const createPlaylist = useLibraryStore((s) => s.createPlaylist);
   const refreshAll = useLibraryStore((s) => s.refreshAll);
+  const refreshIfStale = useLibraryStore((s) => s.refreshIfStale);
 
   const offlineTracks = useOfflineStore((s) => s.tracks);
   const offlineBytes = useOfflineStore((s) => s.totalBytes);
@@ -32,6 +34,12 @@ export default function LibraryPage() {
   );
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (user) {
+      void refreshIfStale(user.id);
+    }
+  }, [user?.id, refreshIfStale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const offlineSongItems: SongItem[] = offlineTracks.map((t) => ({
     type: 'song',
@@ -88,6 +96,17 @@ export default function LibraryPage() {
               </button>
             );
           })}
+          {user && (
+            <button
+              type="button"
+              onClick={() => void refreshAll(true)}
+              disabled={loading}
+              title="Refresh Library"
+              className="rounded-xl p-1.5 text-white/55 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            </button>
+          )}
         </div>
       </div>
 

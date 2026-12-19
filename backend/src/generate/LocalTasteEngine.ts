@@ -8,9 +8,29 @@ import {
 } from './SongPlayStatsRepository.js';
 
 export const MAX_SUGGESTIONS = 25;
+
+// Hybrid Weighted Signal Scoring constants
+export const SIGNAL_WEIGHTS = {
+  like_save: 5.0,
+  repeat_listen: 4.0,
+  full_play: 3.0,
+  add_to_queue: 2.0,
+  early_skip: -3.0,
+} as const;
+
+export type InteractionSignalType = keyof typeof SIGNAL_WEIGHTS;
+
+export interface InteractionSignalEvent {
+  type: InteractionSignalType;
+  songId?: string;
+  title: string;
+  artist: string;
+  timestampMs: number;
+}
+
 export const PLAY_WEIGHT = 2.0;
 export const SKIP_PENALTY = 3.0;
-export const LIKED_BONUS = 5.0;
+export const LIKED_BONUS = SIGNAL_WEIGHTS.like_save;
 export const RECENCY_BONUS = 1.5;
 export const TIME_OF_DAY_BONUS = 1.3;
 
@@ -23,23 +43,46 @@ export function currentTimeOfDay(hour = new Date().getHours()): TimeOfDayBucket 
   return 'night';
 }
 
+/**
+ * Time-decay multiplier: activity from the last 7 days receives 2x the weight of older plays.
+ */
+export function timeDecayMultiplier(timestampMs: number, nowMs = Date.now()): number {
+  if (!timestampMs || timestampMs <= 0) return 1.0;
+  const ageMs = Math.max(0, nowMs - timestampMs);
+  const sevenDaysMs = 7 * 86_400_000;
+  if (ageMs <= sevenDaysMs) return 2.0;
+  if (ageMs <= 30 * 86_400_000) return 1.0;
+  return 0.6;
+}
+
 export function scoreStats(
   stats: SongPlayStatsRow,
   likedKeys: Set<string>,
   timeOfDay: TimeOfDayBucket,
   nowMs = Date.now(),
+  signalScoreMap?: Map<string, number>,
 ): number {
   const isLiked = likedKeys.has(stats.track_key);
-  const isRecent = nowMs - stats.last_played_at_millis < 7 * 86_400_000;
+  const decay = timeDecayMultiplier(stats.last_played_at_millis, nowMs);
 
   const playMinutes = Math.max(stats.total_play_time_ms, 0) / 60_000.0;
   const normalizedPlayTime = Math.log(1.0 + playMinutes);
-  let score = normalizedPlayTime * PLAY_WEIGHT;
-  score -= stats.skip_count * SKIP_PENALTY;
-  if (isLiked) score += LIKED_BONUS;
-  if (isRecent) score += RECENCY_BONUS;
+
+  // Explicit & implicit interaction weights
+  let signalScore = normalizedPlayTime * PLAY_WEIGHT;
+  if (isLiked) signalScore += SIGNAL_WEIGHTS.like_save;
+  if (stats.play_count >= 2) signalScore += SIGNAL_WEIGHTS.repeat_listen;
+  if (stats.play_count >= 1) signalScore += SIGNAL_WEIGHTS.full_play;
+  if (stats.skip_count > 0) signalScore += stats.skip_count * SIGNAL_WEIGHTS.early_skip;
+
+  if (signalScoreMap && signalScoreMap.has(stats.track_key)) {
+    signalScore += signalScoreMap.get(stats.track_key)!;
+  }
+
+  let score = signalScore * decay;
 
   let hourBonus = 1.0;
+  const isRecent = nowMs - stats.last_played_at_millis < 7 * 86_400_000;
   if (timeOfDay === 'morning' && isRecent) hourBonus = TIME_OF_DAY_BONUS;
   else if (timeOfDay === 'night' && isLiked) hourBonus = TIME_OF_DAY_BONUS;
 
@@ -75,9 +118,9 @@ export async function getLikedTrackKeys(userId: string): Promise<Set<string>> {
 
   const { data: userSongs } = await supabase
     .from('user_songs')
-    .select('song_id, songs(id, title, song_artist_map(position, artists(name)))')
+    .select('song_id, liked, in_library, songs(id, title, song_artist_map(position, artists(name)))')
     .eq('user_id', userId)
-    .eq('liked', true);
+    .or('liked.eq.true,in_library.not.is.null');
 
   const likedKeys = new Set<string>();
   for (const row of userSongs ?? []) {
@@ -95,6 +138,62 @@ export async function getLikedTrackKeys(userId: string): Promise<Set<string>> {
     likedKeys.add(trackKeyOf(song.title, artists));
   }
   return likedKeys;
+}
+
+export async function getUserSignalLog(userId: string): Promise<InteractionSignalEvent[]> {
+  const supabase = getSupabase();
+  if (!supabase || !userId) return [];
+  try {
+    const { data } = await supabase
+      .from('user_preferences')
+      .select('music_flow_prefs')
+      .eq('user_id', userId)
+      .maybeSingle();
+    const prefs = (data?.music_flow_prefs as Record<string, unknown> | null) ?? {};
+    const log = prefs.signalLog;
+    if (!Array.isArray(log)) return [];
+    return log.filter(
+      (item): item is InteractionSignalEvent =>
+        Boolean(item && typeof item === 'object' && 'type' in item && 'title' in item),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function appendUserSignalEvent(
+  userId: string,
+  event: InteractionSignalEvent,
+): Promise<void> {
+  const supabase = getSupabase();
+  if (!supabase || !userId) return;
+  try {
+    const { data } = await supabase
+      .from('user_preferences')
+      .select('music_flow_prefs')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    const currentPrefs = (data?.music_flow_prefs as Record<string, unknown> | null) ?? {};
+    const prevLog = Array.isArray(currentPrefs.signalLog)
+      ? (currentPrefs.signalLog as InteractionSignalEvent[])
+      : [];
+    const nextLog = [...prevLog, event].slice(-250);
+
+    await supabase.from('user_preferences').upsert(
+      {
+        user_id: userId,
+        music_flow_prefs: {
+          ...currentPrefs,
+          signalLog: nextLog,
+        },
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' },
+    );
+  } catch {
+    // Non-fatal signal telemetry write
+  }
 }
 
 export async function persistGeneratedPlaylist(

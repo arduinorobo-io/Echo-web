@@ -1,12 +1,13 @@
 'use client';
 
 import { motion } from 'framer-motion';
-import { Compass, Sparkles } from 'lucide-react';
+import { Compass, RefreshCw, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { SectionShelf } from '@/components/MediaItemGrid';
 import { api } from '@/lib/api';
 import { MOOD_THEMES } from '@/lib/moodEngine';
 import type { HomePage as HomePageData, MoodType } from '@/lib/types';
+import { useFeedCacheStore } from '@/store/useFeedCacheStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 
 const MOOD_CARDS: Array<{ id: MoodType; query: string }> = [
@@ -19,18 +20,38 @@ const MOOD_CARDS: Array<{ id: MoodType; query: string }> = [
 ];
 
 export default function ExplorePage() {
-  const [home, setHome] = useState<HomePageData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedExplore = useFeedCacheStore((s) => s.exploreHome);
+  const hydrateFromStorage = useFeedCacheStore((s) => s.hydrateFromStorage);
+  const setExploreHome = useFeedCacheStore((s) => s.setExploreHome);
+  const isCacheFresh = useFeedCacheStore((s) => s.isCacheFresh);
+
+  const [overrideHome, setOverrideHome] = useState<HomePageData | null>(null);
+  const [loading, setLoading] = useState(false);
+
   const setMoodOverride = usePlayerStore((s) => s.setMoodOverride);
   const playTrack = usePlayerStore((s) => s.playTrack);
 
   useEffect(() => {
+    hydrateFromStorage();
+  }, [hydrateFromStorage]);
+
+  const home = overrideHome ?? cachedExplore?.data ?? null;
+
+  useEffect(() => {
+    const cache = useFeedCacheStore.getState().exploreHome;
+    if (cache && isCacheFresh(cache.fetchedAt)) {
+      return;
+    }
+
+    if (!cache) setLoading(true);
     api
       .home()
-      .then((res) => setHome(res))
+      .then((res) => {
+        setExploreHome(res);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [isCacheFresh, setExploreHome]);
 
   const launchMoodRadio = async (mood: MoodType, query: string) => {
     setMoodOverride(mood);
@@ -47,14 +68,33 @@ export default function ExplorePage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-10 pb-12">
-      <div>
-        <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-white/45">
-          <Compass size={14} />
-          <span>Explore</span>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-white/45">
+            <Compass size={14} />
+            <span>Explore</span>
+          </div>
+          <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">
+            Moods, Vibes & Charts
+          </h1>
         </div>
-        <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">
-          Moods, Vibes & Charts
-        </h1>
+
+        <button
+          type="button"
+          onClick={() => {
+            setOverrideHome(null);
+            setLoading(true);
+            api
+              .home({ refresh: true })
+              .then((res) => setExploreHome(res))
+              .catch(() => {})
+              .finally(() => setLoading(false));
+          }}
+          className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3.5 py-1.5 text-xs text-white/70 transition hover:bg-white/12 hover:text-white"
+        >
+          <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
+          <span>Refresh Charts</span>
+        </button>
       </div>
 
       {/* Emotional Mood Launchers */}
@@ -112,7 +152,7 @@ export default function ExplorePage() {
                 const next = await api
                   .home({ browseId: chip.endpoint.browseId, params: chip.endpoint.params ?? undefined })
                   .catch(() => null);
-                if (next) setHome(next);
+                if (next) setOverrideHome(next);
                 setLoading(false);
               }}
               className="rounded-full border border-white/12 bg-white/[0.05] px-4 py-1.5 text-xs font-medium text-white/80 transition hover:bg-white/15 hover:text-white"
@@ -123,7 +163,7 @@ export default function ExplorePage() {
         </div>
       )}
 
-      {loading ? (
+      {loading && !home ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-5">
           {Array.from({ length: 10 }).map((_, i) => (
             <div key={i} className="aspect-square rounded-3xl bg-white/[0.05] animate-pulse" />

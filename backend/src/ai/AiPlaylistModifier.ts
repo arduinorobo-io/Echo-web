@@ -1,8 +1,7 @@
-import { GoogleGenAI } from '@google/genai';
-import { config } from '../config.js';
 import { getSupabase, upsertSong } from '../db/supabase.js';
-import { SearchFilter, youtube } from '../youtube/innertube.js';
 import type { SongItem } from '../youtube/types.js';
+import { resolveAiTracksWithConcurrency } from './AiPlaylistGenerator.js';
+import { generateGeminiJson } from './geminiClient.js';
 
 export interface ModifyPlaylistSongEntry {
   id: string | number;
@@ -31,22 +30,8 @@ interface AiModifyJson {
   additions?: Array<{ title?: string; artist?: string }>;
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-
-function stripMarkdownFences(raw: string): string {
-  return raw
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```\s*$/i, '')
-    .trim();
-}
-
 export class AiPlaylistModifier {
   async modifyPlaylist(input: ModifyPlaylistInput): Promise<ModifyPlaylistResponse> {
-    if (!config.geminiApiKey) {
-      throw new Error('GEMINI_API_KEY is not configured on the backend');
-    }
-
     const supabase = getSupabase();
     let workingSongs: ModifyPlaylistSongEntry[] = input.currentSongs ?? [];
 
@@ -89,7 +74,7 @@ export class AiPlaylistModifier {
       })),
     );
 
-    const systemPrompt = `You are a highly accurate and strict music historian. The user wants to modify an existing playlist based on a specific prompt.
+    const systemInstruction = `You are a highly accurate and strict music historian. The user wants to modify an existing playlist based on a specific prompt.
 The user will provide an INSTRUCTION.
 The CURRENT playlist is:
 ${currentPlaylistJson}
@@ -110,43 +95,14 @@ Example format:
   ]
 }`;
 
-    const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: input.prompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-      },
+    const parsed = await generateGeminiJson<AiModifyJson>({
+      systemInstruction,
+      userPrompt: input.prompt,
     });
-
-    const rawText = response.text?.trim() ?? '';
-    if (!rawText) {
-      throw new Error('Gemini returned an empty response');
-    }
-
-    let parsed: AiModifyJson;
-    try {
-      parsed = JSON.parse(stripMarkdownFences(rawText)) as AiModifyJson;
-    } catch {
-      throw new Error('Failed to parse AI JSON output');
-    }
 
     const removeIds = Array.isArray(parsed.remove_ids) ? parsed.remove_ids : [];
     const additions = Array.isArray(parsed.additions) ? parsed.additions : [];
-
-    // Resolve additions via InnerTube
-    const addedSongs: SongItem[] = [];
-    for (const add of additions) {
-      const title = add.title?.trim() ?? '';
-      const artist = add.artist?.trim() ?? '';
-      if (!title) continue;
-      const searchRes = await youtube.search(`${title} ${artist}`.trim(), SearchFilter.SONG).catch(() => null);
-      const topResult = searchRes?.items.find((entry): entry is SongItem => entry.type === 'song');
-      if (topResult) {
-        addedSongs.push(topResult);
-      }
-    }
+    const addedSongs = await resolveAiTracksWithConcurrency(additions, 4);
 
     let persisted = false;
     if (supabase && input.userId && input.playlistId) {

@@ -3,7 +3,9 @@
 import { create } from 'zustand';
 import { api } from '@/lib/api';
 import { getAccessToken } from '@/lib/supabaseClient';
-import type { SongItem, SpeedDialRow, UserPlaylistRow, UserPreferences } from '@/lib/types';
+import { formatArtists, type SongItem, type SpeedDialRow, type UserPlaylistRow, type UserPreferences } from '@/lib/types';
+import { FRONTEND_CACHE_TTL_MS, useFeedCacheStore } from './useFeedCacheStore';
+import { useUiStore } from './useUiStore';
 
 interface LibraryState {
   likedSongs: SongItem[];
@@ -14,12 +16,15 @@ interface LibraryState {
   speedDial: SpeedDialRow[];
   preferences: UserPreferences;
   loading: boolean;
+  lastFetchedAt: number;
+  lastFetchedUserId: string | null;
 
-  refreshAll: () => Promise<void>;
+  refreshAll: (force?: boolean) => Promise<void>;
+  refreshIfStale: (userId?: string | null) => Promise<void>;
   toggleLike: (song: SongItem) => Promise<boolean>;
   toggleInLibrary: (song: SongItem) => Promise<boolean>;
   createPlaylist: (name: string, songs?: SongItem[]) => Promise<UserPlaylistRow | null>;
-  addSongToPlaylist: (playlistId: string, song: SongItem) => Promise<void>;
+  addSongToPlaylist: (playlistId: string, song: SongItem, playlistName?: string) => Promise<void>;
   pinToSpeedDial: (item: {
     id: string;
     secondaryId?: string | null;
@@ -92,11 +97,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   speedDial: [],
   preferences: DEFAULT_PREFERENCES,
   loading: false,
+  lastFetchedAt: 0,
+  lastFetchedUserId: null,
 
-  refreshAll: async () => {
+  refreshAll: async (force = false) => {
     const token = await getAccessToken();
     if (!token) return;
-    set({ loading: true });
+    const { loading, lastFetchedAt } = get();
+    if (!force && !loading && lastFetchedAt > 0 && Date.now() - lastFetchedAt < FRONTEND_CACHE_TTL_MS) {
+      return;
+    }
+
+    const showLoading = force || lastFetchedAt === 0;
+    if (showLoading) set({ loading: true });
+
     try {
       const [likedRes, libRes, playlistsRes, speedDialRes, prefsRes] = await Promise.all([
         api.librarySongs({ liked: true }).catch(() => ({ items: [] })),
@@ -122,17 +136,26 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         speedDial: speedDialRes.items,
         preferences: prefsRes.preferences,
         loading: false,
+        lastFetchedAt: Date.now(),
       });
     } catch {
       set({ loading: false });
     }
   },
 
+  refreshIfStale: async (userId) => {
+    const { lastFetchedAt, lastFetchedUserId } = get();
+    const isSameUser = (userId ?? null) === lastFetchedUserId;
+    const isFresh = isSameUser && lastFetchedAt > 0 && Date.now() - lastFetchedAt < FRONTEND_CACHE_TTL_MS;
+    if (isFresh) return;
+    set({ lastFetchedUserId: userId ?? null });
+    await get().refreshAll(true);
+  },
+
   toggleLike: async (song) => {
     const { likedIds, likedSongs } = get();
     const nextLiked = !likedIds.has(song.id);
 
-    // Optimistic update
     const nextIds = new Set(likedIds);
     let nextSongs: SongItem[];
     if (nextLiked) {
@@ -143,6 +166,27 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       nextSongs = likedSongs.filter((s) => s.id !== song.id);
     }
     set({ likedIds: nextIds, likedSongs: nextSongs });
+
+    useUiStore
+      .getState()
+      .showToast(nextLiked ? 'Added to Liked Songs' : 'Removed from Liked Songs', 'success');
+
+    if (nextLiked) {
+      const artist = formatArtists(song.artists);
+      useFeedCacheStore.getState().recordLocalSignal({
+        type: 'like_save',
+        songId: song.id,
+        title: song.title,
+        artist,
+        timestampMs: Date.now(),
+      });
+      void api.recordRecommendationSignal({
+        type: 'like_save',
+        songId: song.id,
+        title: song.title,
+        artist,
+      }).catch(() => {});
+    }
 
     const token = await getAccessToken();
     if (token) {
@@ -192,10 +236,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     return res.playlist;
   },
 
-  addSongToPlaylist: async (playlistId, song) => {
+  addSongToPlaylist: async (playlistId, song, playlistName) => {
     const token = await getAccessToken();
-    if (!token) return;
+    if (!token) {
+      useUiStore.getState().showToast('Sign in to add tracks to playlists', 'error');
+      return;
+    }
     await api.addSongToPlaylist(playlistId, song);
+    useUiStore
+      .getState()
+      .showToast(
+        playlistName ? `Added to "${playlistName}"` : 'Added to playlist',
+        'success',
+      );
   },
 
   pinToSpeedDial: async (item) => {
@@ -234,5 +287,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       playlists: [],
       speedDial: [],
       preferences: DEFAULT_PREFERENCES,
+      lastFetchedAt: 0,
+      lastFetchedUserId: null,
     }),
 }));

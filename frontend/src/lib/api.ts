@@ -9,6 +9,7 @@ import type {
   BetaFeedbackRow,
   HomePage,
   HomeRecommendationsResponse,
+  InteractionSignalType,
   LyricsResult,
   MusicFlowNextResponse,
   NextResult,
@@ -16,6 +17,7 @@ import type {
   SearchResult,
   SearchSummaryPage,
   SongItem,
+  SongRadioResponse,
   SpeedDialRow,
   SponsorBlockSegment,
   SpotifyImportResult,
@@ -94,7 +96,12 @@ async function requestJson<T>(
 
 export const api = {
   health() {
-    return requestJson<{ status: string; streamMode: 'direct' | 'iframe' }>('/health');
+    return requestJson<{
+      ok?: boolean;
+      timestamp?: number;
+      status: string;
+      streamMode: 'direct' | 'iframe';
+    }>('/health');
   },
 
   streamUrl(videoId: string) {
@@ -130,11 +137,12 @@ export const api = {
     return requestJson<SearchSummaryPage>(`/api/search?${qs.toString()}`);
   },
 
-  home(params?: { continuation?: string; browseId?: string; params?: string }) {
+  home(params?: { continuation?: string; browseId?: string; params?: string; refresh?: boolean }) {
     const qs = new URLSearchParams();
     if (params?.continuation) qs.set('continuation', params.continuation);
     if (params?.browseId) qs.set('browseId', params.browseId);
     if (params?.params) qs.set('params', params.params);
+    if (params?.refresh) qs.set('refresh', '1');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return requestJson<HomePage>(`/api/home${suffix}`);
   },
@@ -179,11 +187,38 @@ export const api = {
     }
   },
 
-  recommendationsHome() {
+  recommendationsHome(refresh = false) {
+    const qs = refresh ? '?refresh=1' : '';
     return requestJson<HomeRecommendationsResponse>(
-      '/api/recommendations/home',
+      `/api/recommendations/home${qs}`,
       {},
       { includeSpotifyHeader: true },
+    );
+  },
+
+  recommendationsRadio(
+    videoId: string,
+    opts?: { title?: string; artist?: string; limit?: number },
+  ) {
+    const qs = new URLSearchParams({ videoId });
+    if (opts?.title) qs.set('title', opts.title);
+    if (opts?.artist) qs.set('artist', opts.artist);
+    if (opts?.limit) qs.set('limit', String(opts.limit));
+    return requestJson<SongRadioResponse>(`/api/recommendations/radio?${qs.toString()}`);
+  },
+
+  recordRecommendationSignal(payload: {
+    type: InteractionSignalType;
+    songId?: string;
+    title: string;
+    artist: string;
+  }) {
+    return requestJson<{ ok: boolean; persisted: boolean; weight: number }>(
+      '/api/recommendations/signal',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
     );
   },
 

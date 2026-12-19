@@ -1,9 +1,19 @@
+import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { aiPlaylistGenerator, type WeatherInfo } from '../ai/AiPlaylistGenerator.js';
 import { aiPlaylistModifier, type ModifyPlaylistSongEntry } from '../ai/AiPlaylistModifier.js';
 import { getSupabase, getAuthUserId } from '../db/supabase.js';
+import {
+  SIGNAL_WEIGHTS,
+  appendUserSignalEvent,
+  type InteractionSignalType,
+} from '../generate/LocalTasteEngine.js';
 import { recommendationEngine } from '../generate/RecommendationEngine.js';
 import { songPlayStatsRepository } from '../generate/SongPlayStatsRepository.js';
+import {
+  CACHE_TTL_15_MIN,
+  recommendationsHomeCache,
+} from '../lib/ttlCache.js';
 import { musicFlowCoordinator } from '../musicflow/MusicFlowCoordinator.js';
 
 export async function registerRecommendationRoutes(app: FastifyInstance): Promise<void> {
@@ -33,11 +43,14 @@ export async function registerRecommendationRoutes(app: FastifyInstance): Promis
       return reply.status(400).send({ error: 'Missing required field: title' });
     }
 
+    const artist = body.artist?.trim() ?? '';
+    const songId = body.songId?.trim() ?? '';
+
     const result = await songPlayStatsRepository.recordPlay({
       userId,
-      songId: body.songId?.trim() ?? '',
+      songId,
       title,
-      artist: body.artist?.trim() ?? '',
+      artist,
       artworkUrl: body.artworkUrl ?? null,
       durationSec: body.durationSec,
       listenedMs: Number(body.listenedMs ?? 0),
@@ -48,25 +61,47 @@ export async function registerRecommendationRoutes(app: FastifyInstance): Promis
 
     // Keep user_songs.total_play_time in sync when songId is known
     const supabase = getSupabase();
-    const listenedMs = Math.max(0, Math.round(Number(body.listenedMs ?? 0)));
-    if (supabase && body.songId?.trim() && listenedMs > 0) {
-      const songId = body.songId.trim();
-      const { data: existing } = await supabase
-        .from('user_songs')
-        .select('total_play_time')
-        .eq('user_id', userId)
-        .eq('song_id', songId)
-        .maybeSingle();
+    const listenedMs = Math.max(0, Math.round(Number(body.listenedMs ?? 0) || 0));
+    if (supabase && songId && listenedMs > 0) {
+      try {
+        const { data: existing } = await supabase
+          .from('user_songs')
+          .select('total_play_time')
+          .eq('user_id', userId)
+          .eq('song_id', songId)
+          .maybeSingle();
 
-      const nextTotal = Number(existing?.total_play_time ?? 0) + listenedMs;
-      await supabase.from('user_songs').upsert(
-        {
-          user_id: userId,
-          song_id: songId,
-          total_play_time: nextTotal,
-        },
-        { onConflict: 'user_id,song_id' },
-      );
+        const nextTotal = Number(existing?.total_play_time ?? 0) + listenedMs;
+        await supabase.from('user_songs').upsert(
+          {
+            user_id: userId,
+            song_id: songId,
+            total_play_time: nextTotal,
+          },
+          { onConflict: 'user_id,song_id' },
+        );
+      } catch {
+        // Non-fatal sync
+      }
+    }
+
+    // Record implicit weighted hybrid recommendation signals
+    if (result.completed) {
+      void appendUserSignalEvent(userId, {
+        type: result.stats && result.stats.play_count >= 2 ? 'repeat_listen' : 'full_play',
+        songId,
+        title,
+        artist,
+        timestampMs: Date.now(),
+      });
+    } else if (result.earlySkip) {
+      void appendUserSignalEvent(userId, {
+        type: 'early_skip',
+        songId,
+        title,
+        artist,
+        timestampMs: Date.now(),
+      });
     }
 
     return reply.send(result);
@@ -77,13 +112,91 @@ export async function registerRecommendationRoutes(app: FastifyInstance): Promis
     if (!userId) {
       return reply.status(401).send({ error: 'Authentication required' });
     }
-    const summary = await songPlayStatsRepository.getStatsSummary(userId);
-    return reply.send(summary);
+    try {
+      const summary = await songPlayStatsRepository.getStatsSummary(userId);
+      return reply.send(summary);
+    } catch (err) {
+      request.log.warn({ err, userId }, 'Stats summary fallback');
+      return reply.send({
+        totalPlayTimeMs: 0,
+        totalCompletedPlays: 0,
+        totalSkips: 0,
+        uniqueTracksPlayed: 0,
+        topTracks: [],
+        topArtists: [],
+        recentEvents: [],
+        monthlyPlayCounts: [],
+      });
+    }
   });
 
-  // ── Hybrid Home Recommendations ─────────────────────────────────────────────
+  // ── Hybrid Recommendation Signals, Radio & Home ─────────────────────────────
 
-  app.get('/api/recommendations/home', async (request, reply) => {
+  app.post<{
+    Body: {
+      type?: InteractionSignalType;
+      songId?: string;
+      title?: string;
+      artist?: string;
+    };
+  }>('/api/recommendations/signal', async (request, reply) => {
+    const userId = await getAuthUserId(request.headers.authorization);
+    const body = request.body ?? {};
+    const type = body.type;
+    if (!type || !(type in SIGNAL_WEIGHTS)) {
+      return reply.status(400).send({ error: 'Valid interaction signal type is required' });
+    }
+
+    if (userId && body.title?.trim()) {
+      await appendUserSignalEvent(userId, {
+        type,
+        songId: body.songId?.trim(),
+        title: body.title.trim(),
+        artist: body.artist?.trim() ?? '',
+        timestampMs: Date.now(),
+      });
+      if (type === 'like_save' || type === 'early_skip') {
+        recommendationsHomeCache.deleteByPrefix(`rec_home:${userId}:`);
+      }
+    }
+
+    return reply.send({
+      ok: true,
+      persisted: Boolean(userId),
+      weight: SIGNAL_WEIGHTS[type],
+    });
+  });
+
+  app.get<{
+    Querystring: {
+      videoId?: string;
+      title?: string;
+      artist?: string;
+      limit?: string;
+    };
+  }>('/api/recommendations/radio', async (request, reply) => {
+    const videoId = request.query.videoId?.trim() ?? '';
+    if (!videoId) {
+      return reply.status(400).send({ error: 'Missing required query parameter: videoId' });
+    }
+
+    const userId = await getAuthUserId(request.headers.authorization);
+    const limitParsed = request.query.limit ? Number.parseInt(request.query.limit, 10) : 20;
+    const limit = Number.isFinite(limitParsed) ? limitParsed : 20;
+
+    const radio = await recommendationEngine.getSongRadio({
+      videoId,
+      userId,
+      title: request.query.title?.trim() || undefined,
+      artist: request.query.artist?.trim() || undefined,
+      limit,
+    });
+    return reply.send(radio);
+  });
+
+  app.get<{
+    Querystring: { refresh?: string };
+  }>('/api/recommendations/home', async (request, reply) => {
     const userId = await getAuthUserId(request.headers.authorization);
     const spDc =
       typeof request.headers['x-spotify-sp-dc'] === 'string'
@@ -94,11 +207,37 @@ export async function registerRecommendationRoutes(app: FastifyInstance): Promis
         ? request.headers['x-spotify-sp-key']
         : undefined;
 
-    const payload = await recommendationEngine.getHomeRecommendations({
-      userId,
-      spDc,
-      spKey,
-    });
+    const spHash = spDc ? crypto.createHash('sha1').update(spDc).digest('hex').slice(0, 10) : '0';
+    const cacheKey = `rec_home:${userId ?? 'anon'}:sp_${spHash}`;
+    const bypass = request.query.refresh === '1' || request.query.refresh === 'true';
+
+    const payload = await recommendationsHomeCache.getOrLoad(
+      cacheKey,
+      () =>
+        recommendationEngine.getHomeRecommendations({
+          userId,
+          spDc,
+          spKey,
+        }),
+      {
+        ttlMs: CACHE_TTL_15_MIN,
+        bypass,
+        shouldCache: (v) => {
+          const res = v as {
+            youtubeSections?: unknown[];
+            charts?: { india?: unknown[]; global?: unknown[] };
+            tasteMix?: { songs?: unknown[] } | null;
+          };
+          return Boolean(
+            (res.youtubeSections?.length ?? 0) > 0 ||
+              (res.charts?.india?.length ?? 0) > 0 ||
+              (res.charts?.global?.length ?? 0) > 0 ||
+              (res.tasteMix?.songs?.length ?? 0) > 0,
+          );
+        },
+      },
+    );
+
     return reply.send(payload);
   });
 
@@ -157,6 +296,10 @@ export async function registerRecommendationRoutes(app: FastifyInstance): Promis
       artist: body.artist ?? '',
       artistId: body.artistId ?? null,
     });
+
+    if (userId) {
+      recommendationsHomeCache.deleteByPrefix(`rec_home:${userId}:`);
+    }
     return reply.send(result);
   });
 

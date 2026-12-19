@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import { getAuthUserId, getSupabase, upsertSong } from '../db/supabase.js';
+import { appendUserSignalEvent } from '../generate/LocalTasteEngine.js';
+import { recommendationsHomeCache } from '../lib/ttlCache.js';
 
 interface SongMetadataInput {
   songId: string;
@@ -136,6 +138,16 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
       .single();
 
     if (error) return reply.status(400).send({ error: error.message });
+    if (liked && body.title?.trim()) {
+      void appendUserSignalEvent(userId, {
+        type: 'like_save',
+        songId,
+        title: body.title.trim(),
+        artist: (body.artists ?? []).map((a) => a.name).join(', '),
+        timestampMs: Date.now(),
+      });
+    }
+    recommendationsHomeCache.deleteByPrefix(`rec_home:${userId}:`);
     return reply.send({ song: data });
   });
 
@@ -189,6 +201,16 @@ export async function registerLibraryRoutes(app: FastifyInstance): Promise<void>
       .single();
 
     if (error) return reply.status(400).send({ error: error.message });
+    if (inLibrary && body.title?.trim()) {
+      void appendUserSignalEvent(userId, {
+        type: 'like_save',
+        songId,
+        title: body.title.trim(),
+        artist: (body.artists ?? []).map((a) => a.name).join(', '),
+        timestampMs: Date.now(),
+      });
+    }
+    recommendationsHomeCache.deleteByPrefix(`rec_home:${userId}:`);
     return reply.send({ song: data });
   });
 

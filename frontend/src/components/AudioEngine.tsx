@@ -122,6 +122,7 @@ export function AudioEngine() {
         lastLoadedVideoIdRef.current = videoId;
         ytPlayerRef.current.loadVideoById(videoId);
       } else {
+        ytPlayerRef.current.seekTo(0, true);
         ytPlayerRef.current.playVideo();
       }
       ytPlayerRef.current.setVolume(Math.round(usePlayerStore.getState().volume * 100));
@@ -282,8 +283,29 @@ export function AudioEngine() {
   // Keep YouTube IFrame synced whenever currentTrack changes in iframe mode
   useEffect(() => {
     if (streamMode !== 'iframe' || !currentTrack) return;
-    loadIntoYtPlayer(currentTrack.id);
+    if (
+      lastLoadedVideoIdRef.current !== currentTrack.id &&
+      pendingVideoIdRef.current !== currentTrack.id
+    ) {
+      loadIntoYtPlayer(currentTrack.id);
+    }
   }, [streamMode, currentTrack?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Flush listening stats reliably on tab hide / unload
+  useEffect(() => {
+    const flushNow = () => {
+      void usePlayerStore.getState().flushCurrentStatsSnapshot({ skipped: false });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flushNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flushNow);
+    };
+  }, []);
 
   // Load direct audio source when streamUrl changes (IndexedDB offline blobs or non-YT streams)
   useEffect(() => {
@@ -521,7 +543,11 @@ export function AudioEngine() {
             checkSponsorSkip(t);
           }
         }}
-        onEnded={() => {
+        onEnded={(e) => {
+          if (usePlayerStore.getState().repeatMode === 'one') {
+            e.currentTarget.currentTime = 0;
+            e.currentTarget.play().catch(() => {});
+          }
           void nextTrack({ auto: true });
         }}
         onError={() => {

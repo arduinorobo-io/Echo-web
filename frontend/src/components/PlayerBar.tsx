@@ -6,8 +6,6 @@ import {
   Mic2,
   Pause,
   Play,
-  Repeat,
-  Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -22,6 +20,8 @@ import { HeartBurstButton } from './HeartBurstButton';
 import { MoodPill } from './MoodPill';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
 import { OneUiWaveSlider } from './OneUiWaveSlider';
+import { RepeatToggleButton } from './RepeatButton';
+import { SongActionMenu } from './SongActionMenu';
 import { ActiveWaveBars } from './SongRow';
 
 export function PlayerBar() {
@@ -33,7 +33,6 @@ export function PlayerBar() {
   const volume = usePlayerStore((s) => s.volume);
   const muted = usePlayerStore((s) => s.muted);
   const shuffle = usePlayerStore((s) => s.shuffle);
-  const repeatMode = usePlayerStore((s) => s.repeatMode);
   const rightDrawerTab = usePlayerStore((s) => s.rightDrawerTab);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
 
@@ -44,7 +43,6 @@ export function PlayerBar() {
   const setVolume = usePlayerStore((s) => s.setVolume);
   const toggleMute = usePlayerStore((s) => s.toggleMute);
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
-  const cycleRepeat = usePlayerStore((s) => s.cycleRepeat);
   const toggleRightDrawer = usePlayerStore((s) => s.toggleRightDrawer);
   const setFullscreen = usePlayerStore((s) => s.setFullscreen);
 
@@ -170,15 +168,7 @@ export function PlayerBar() {
               <SkipForward size={18} fill="currentColor" />
             </button>
 
-            <button
-              type="button"
-              onClick={cycleRepeat}
-              title={`Repeat: ${repeatMode}`}
-              className="rounded-full p-1.5 transition hover:bg-white/10"
-              style={{ color: repeatMode !== 'off' ? accentColor : 'rgba(255,255,255,0.55)' }}
-            >
-              {repeatMode === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
-            </button>
+            <RepeatToggleButton size={15} />
           </div>
 
           <div className="flex w-full items-center gap-2.5">
@@ -252,8 +242,9 @@ export function PlayerBar() {
           </div>
 
           {currentTrack && (
-            <div className="hidden sm:inline-flex">
+            <div className="hidden items-center gap-0.5 sm:inline-flex">
               <OfflineDownloadButton song={currentTrack} size={15} />
+              <SongActionMenu track={currentTrack} size={15} />
             </div>
           )}
 

@@ -1,9 +1,8 @@
-import { GoogleGenAI } from '@google/genai';
 import crypto from 'node:crypto';
-import { config } from '../config.js';
 import { getSupabase, upsertSong } from '../db/supabase.js';
 import { SearchFilter, youtube } from '../youtube/innertube.js';
 import type { SongItem } from '../youtube/types.js';
+import { generateGeminiJson } from './geminiClient.js';
 
 export interface WeatherInfo {
   condition: string;
@@ -32,7 +31,7 @@ export interface GeneratedPlaylistResponse {
   persisted: boolean;
 }
 
-interface AiSongSuggestion {
+export interface AiSongSuggestion {
   title?: string;
   artist?: string;
 }
@@ -42,21 +41,13 @@ interface AiGenerateJson {
   songs?: AiSongSuggestion[];
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-
-function stripMarkdownFences(raw: string): string {
-  return raw
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```\s*$/i, '')
-    .trim();
-}
-
-async function resolveTracksWithConcurrency(
+export async function resolveAiTracksWithConcurrency(
   suggestions: AiSongSuggestion[],
   concurrency = 4,
 ): Promise<SongItem[]> {
   const valid = suggestions.filter((s) => typeof s.title === 'string' && s.title.trim().length > 0);
+  if (valid.length === 0) return [];
+
   const results = new Array<SongItem | null>(valid.length).fill(null);
   let cursor = 0;
 
@@ -88,10 +79,6 @@ async function resolveTracksWithConcurrency(
 
 export class AiPlaylistGenerator {
   async generatePlaylist(input: GeneratePlaylistInput): Promise<GeneratedPlaylistResponse> {
-    if (!config.geminiApiKey) {
-      throw new Error('GEMINI_API_KEY is not configured on the backend');
-    }
-
     const numberOfSongs = Math.min(Math.max(Math.round(input.numberOfSongs ?? 15), 1), 50);
     const weather = input.weatherInfo ?? null;
 
@@ -111,7 +98,7 @@ Match acoustic properties (tempo, genre, instruments, energy, valence) to these 
 - Nighttime: Late night synthwave, chill beats, smooth R&B, ambient lounge, nocturnal jazz.`
       : '';
 
-    const systemPrompt = `You are a highly accurate music curator and historian. The user will ask for an AI playlist.
+    const systemInstruction = `You are a highly accurate music curator and historian. The user will ask for an AI playlist.
 You must output ONLY a valid JSON object with a creative playlist name and a list of exactly ${numberOfSongs} songs.
 
 ${weatherDirective}
@@ -139,34 +126,17 @@ Example format:
       .filter(Boolean)
       .join('\n');
 
-    const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
-    const response = await ai.models.generateContent({
-      model: DEFAULT_GEMINI_MODEL,
-      contents: fullUserPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-      },
+    const parsed = await generateGeminiJson<AiGenerateJson>({
+      systemInstruction,
+      userPrompt: fullUserPrompt,
     });
-
-    const rawText = response.text?.trim() ?? '';
-    if (!rawText) {
-      throw new Error('Gemini returned an empty response');
-    }
-
-    let parsed: AiGenerateJson;
-    try {
-      parsed = JSON.parse(stripMarkdownFences(rawText)) as AiGenerateJson;
-    } catch {
-      throw new Error('Failed to parse AI JSON output');
-    }
 
     const playlistName = parsed.name?.trim() || 'AI Playlist';
     const suggestions = Array.isArray(parsed.songs) ? parsed.songs : [];
-    const resolvedSongs = await resolveTracksWithConcurrency(suggestions, 4);
+    const resolvedSongs = await resolveAiTracksWithConcurrency(suggestions, 4);
 
     if (resolvedSongs.length === 0) {
-      throw new Error('Failed to resolve any AI-suggested songs on YouTube Music');
+      throw new Error('Could not resolve any AI-suggested songs to playable tracks. Try a broader prompt.');
     }
 
     const playlistId = `LP_AI_${crypto.randomUUID().slice(0, 12)}`;

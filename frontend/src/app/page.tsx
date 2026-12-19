@@ -5,11 +5,13 @@ import { Flame, Play, RefreshCw, Sparkles, Wand2 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SectionShelf } from '@/components/MediaItemGrid';
+import { SongActionMenu } from '@/components/SongActionMenu';
 import { SongRow } from '@/components/SongRow';
 import { api } from '@/lib/api';
 import { MOOD_THEMES } from '@/lib/moodEngine';
-import { upgradeThumbnail, type HomeRecommendationsResponse, type SongItem } from '@/lib/types';
+import { upgradeThumbnail, type SongItem } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useFeedCacheStore } from '@/store/useFeedCacheStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 
@@ -23,38 +25,65 @@ function getGreeting(timeOfDay?: string): string {
 
 export default function HomePage() {
   const user = useAuthStore((s) => s.user);
+  const authInitialized = useAuthStore((s) => s.initialized);
   const speedDial = useLibraryStore((s) => s.speedDial);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const accentColor = usePlayerStore((s) => s.getAccentColor());
   const detectedMood = usePlayerStore((s) => s.moodOverride ?? s.detectedMood);
 
-  const [data, setData] = useState<HomeRecommendationsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedHome = useFeedCacheStore((s) => s.homeRecs);
+  const hydrateFromStorage = useFeedCacheStore((s) => s.hydrateFromStorage);
+  const setHomeRecs = useFeedCacheStore((s) => s.setHomeRecs);
+  const isCacheFresh = useFeedCacheStore((s) => s.isCacheFresh);
+
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Guard against duplicate / empty-feed re-fetch loops across StrictMode or auth hydration
-  const fetchedKeyRef = useRef<string | null>(null);
   const inFlightRef = useRef(false);
+  const checkedKeysRef = useRef<Set<string>>(new Set());
 
-  const fetchHomeRecommendations = useCallback(async (force = false) => {
-    const userKey = user?.id ?? 'guest';
-    if (!force && (inFlightRef.current || fetchedKeyRef.current === userKey)) {
-      return;
-    }
-    inFlightRef.current = true;
-    fetchedKeyRef.current = userKey;
-    setLoading(true);
-    try {
-      const res = await api.recommendationsHome();
-      setData(res);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach backend');
-    } finally {
-      inFlightRef.current = false;
-      setLoading(false);
-    }
-  }, [user?.id]);
+  const data = cachedHome?.data ?? null;
+
+  const fetchHomeRecommendations = useCallback(
+    async (force = false) => {
+      if (!authInitialized && !force) return;
+      const userKey = user?.id ?? 'guest';
+      const latestCache = useFeedCacheStore.getState().homeRecs;
+      const hasFreshMatchingCache =
+        latestCache &&
+        latestCache.key === userKey &&
+        isCacheFresh(latestCache.fetchedAt);
+
+      if (!force && (inFlightRef.current || hasFreshMatchingCache || checkedKeysRef.current.has(userKey))) {
+        return;
+      }
+
+      inFlightRef.current = true;
+      checkedKeysRef.current.add(userKey);
+      if (!latestCache || force) {
+        setRefreshing(true);
+      }
+
+      try {
+        const res = await api.recommendationsHome(force);
+        setHomeRecs(userKey, res);
+        setError(null);
+      } catch (err) {
+        // Keep stale cached tracks visible if backend cold-starts or blips
+        if (!useFeedCacheStore.getState().homeRecs?.data) {
+          setError(err instanceof Error ? err.message : 'Unable to reach backend');
+        }
+      } finally {
+        inFlightRef.current = false;
+        setRefreshing(false);
+      }
+    },
+    [authInitialized, user?.id, isCacheFresh, setHomeRecs],
+  );
+
+  useEffect(() => {
+    hydrateFromStorage();
+  }, [hydrateFromStorage]);
 
   useEffect(() => {
     void fetchHomeRecommendations(false);
@@ -67,27 +96,43 @@ export default function HomePage() {
         ? data.charts.india
         : [];
 
+  const loading = refreshing && !data;
+
   return (
     <div className="mx-auto max-w-7xl space-y-10 pb-12">
-      {/* Hero Greeting + Music Flow Entry Card (DESIGN.md inspired) */}
+      {/* Hero Greeting + Music Flow Entry Card */}
       <motion.section
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35 }}
         className="grid gap-5 lg:grid-cols-3"
       >
-        <div className="lg:col-span-2 flex flex-col justify-between rounded-[2rem] border border-white/12 bg-white/[0.045] p-7 backdrop-blur-2xl">
+        <div className="flex flex-col justify-between rounded-[2rem] border border-white/12 bg-white/[0.045] p-7 backdrop-blur-2xl lg:col-span-2">
           <div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1 text-[11px] font-medium text-white/75">
-              <Sparkles size={12} style={{ color: accentColor }} />
-              <span>{MOOD_THEMES[detectedMood].tagline}</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1 text-[11px] font-medium text-white/75">
+                <Sparkles size={12} style={{ color: accentColor }} />
+                <span>{MOOD_THEMES[detectedMood].tagline}</span>
+              </div>
+              {data && (
+                <button
+                  type="button"
+                  onClick={() => void fetchHomeRecommendations(true)}
+                  disabled={refreshing}
+                  title="Refresh recommendations"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] text-white/60 transition hover:bg-white/12 hover:text-white disabled:opacity-45"
+                >
+                  <RefreshCw size={11} className={refreshing ? 'animate-spin' : ''} />
+                  <span>{refreshing ? 'Syncing' : 'Refresh'}</span>
+                </button>
+              )}
             </div>
             <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
               {getGreeting(data?.timeOfDay)}
             </h1>
             <p className="mt-2 max-w-xl text-sm text-white/60">
               {data?.personalized
-                ? `Your ${data.tasteMix?.playlistName ?? 'Taste Mix'} blends your listening history with live acoustic discovery.`
+                ? `Your ${data.tasteMix?.playlistName ?? 'Taste Mix'} blends your weighted listening DNA with 25% live acoustic discovery.`
                 : 'Discover trending Bollywood, Indie, and Global hits—or jump into Music Flow for endless vibe-matched tracks.'}
             </p>
           </div>
@@ -119,7 +164,7 @@ export default function HomePage() {
           </div>
         </div>
 
-        {/* MusicFlowEntryCard following DESIGN.md: surfaceVariant 0.3, 24dp corners, flat, inverted circle */}
+        {/* MusicFlowEntryCard */}
         <Link
           href="/flow"
           className="group flex flex-col justify-between rounded-[1.75rem] border border-white/12 bg-white/[0.05] p-6 backdrop-blur-2xl transition hover:border-white/25 hover:bg-white/[0.09]"
@@ -175,21 +220,34 @@ export default function HomePage() {
                       ? `/playlist/${encodeURIComponent(item.id)}`
                       : null;
 
+              const songObj: SongItem | null = !href
+                ? {
+                    type: 'song',
+                    id: item.id,
+                    title: item.title,
+                    artists: [{ name: item.subtitle || 'Artist', id: null }],
+                    duration: null,
+                    thumbnail: item.thumbnail_url ?? '',
+                    explicit: item.explicit,
+                  }
+                : null;
+
               const inner = (
-                <div className="group flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.045] p-2.5 backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.09]">
+                <div className="group flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.045] p-2.5 backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.09]">
                   <img
                     src={upgradeThumbnail(item.thumbnail_url, 160)}
                     alt={item.title}
-                    className={`h-11 w-11 shrink-0 object-cover bg-white/10 ${
+                    className={`h-11 w-11 shrink-0 bg-white/10 object-cover ${
                       item.type === 'ARTIST' ? 'rounded-full' : 'rounded-xl'
                     }`}
                   />
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-semibold text-white">{item.title}</div>
                     <div className="truncate text-[11px] text-white/50">
                       {item.subtitle || item.type.toLowerCase()}
                     </div>
                   </div>
+                  {songObj && <SongActionMenu track={songObj} size={14} alwaysVisible={false} />}
                 </div>
               );
 
@@ -201,26 +259,76 @@ export default function HomePage() {
                 );
               }
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  className="text-left"
-                  onClick={() =>
-                    void playTrack({
-                      type: 'song',
-                      id: item.id,
-                      title: item.title,
-                      artists: [{ name: item.subtitle || 'Artist', id: null }],
-                      duration: null,
-                      thumbnail: item.thumbnail_url ?? '',
-                      explicit: item.explicit,
-                    })
-                  }
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => songObj && void playTrack(songObj)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && songObj) void playTrack(songObj);
+                  }}
+                  className="cursor-pointer text-left"
                 >
                   {inner}
-                </button>
+                </div>
               );
             })}
+          </div>
+        </section>
+      )}
+
+      {/* Made For You — Daily Mix Vibe Clusters */}
+      {data?.dailyMixes && data.dailyMixes.length > 0 && (
+        <section className="space-y-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-widest text-white/45">
+              Made For You
+            </p>
+            <h2 className="text-xl font-bold tracking-tight text-white">
+              Your Daily Vibe Mixes
+            </h2>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-3">
+            {data.dailyMixes.slice(0, 3).map((mix) => (
+              <div
+                key={mix.id}
+                className="group flex flex-col justify-between rounded-3xl border border-white/12 bg-white/[0.045] p-4 backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.08]"
+              >
+                <div className="flex items-start gap-3.5">
+                  <div className="grid h-16 w-16 shrink-0 grid-cols-2 gap-0.5 overflow-hidden rounded-2xl bg-white/10">
+                    {mix.songs.slice(0, 4).map((s, idx) => (
+                      <img
+                        key={`${s.id}-${idx}`}
+                        src={upgradeThumbnail(s.thumbnail, 120)}
+                        alt={s.title}
+                        className="h-full w-full object-cover"
+                      />
+                    ))}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-white/45">
+                      {mix.vibe}
+                    </div>
+                    <h3 className="truncate text-sm font-bold text-white">{mix.title}</h3>
+                    <p className="mt-0.5 line-clamp-2 text-xs text-white/55">{mix.subtitle}</p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex items-center justify-between border-t border-white/8 pt-3">
+                  <span className="text-[11px] text-white/45">{mix.songs.length} tracks</span>
+                  <button
+                    type="button"
+                    onClick={() => mix.songs.length > 0 && void playTrack(mix.songs[0], mix.songs, 0)}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-black shadow transition hover:scale-105"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <Play size={12} fill="currentColor" />
+                    <span>Play Mix</span>
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </section>
       )}
@@ -256,7 +364,7 @@ export default function HomePage() {
             </div>
             <div className="grid grid-cols-1 gap-2 rounded-3xl border border-white/10 bg-white/[0.03] p-3 backdrop-blur-xl lg:grid-cols-2">
               {quickPickSongs.slice(0, 10).map((song, idx) => (
-                <SongRow key={song.id} song={song} index={idx} queue={quickPickSongs} />
+                <SongRow key={`${song.id}-${idx}`} song={song} index={idx} queue={quickPickSongs} />
               ))}
             </div>
           </section>

@@ -1,6 +1,12 @@
 import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
+import {
+  CACHE_TTL_10_MIN,
+  CACHE_TTL_15_MIN,
+  homeRouteCache,
+  searchRouteCache,
+} from '../lib/ttlCache.js';
 import { SearchFilter, youtube, type SearchFilterValue } from '../youtube/innertube.js';
 import {
   getIframeStreamPayload,
@@ -37,12 +43,23 @@ export async function registerYoutubeRoutes(app: FastifyInstance): Promise<void>
       filter?: string;
       summary?: string;
       continuation?: string;
+      refresh?: string;
     };
   }>('/api/search', async (request, reply) => {
-    const { q, filter, summary, continuation } = request.query;
+    const { q, filter, summary, continuation, refresh } = request.query;
+    const bypass = refresh === '1' || refresh === 'true';
 
     if (continuation && continuation.trim()) {
-      const result = await youtube.searchContinuation(continuation.trim());
+      const contKey = `cont:${continuation.trim()}`;
+      const result = await searchRouteCache.getOrLoad(
+        contKey,
+        () => youtube.searchContinuation(continuation.trim()),
+        {
+          ttlMs: CACHE_TTL_10_MIN,
+          bypass,
+          shouldCache: (v) => (v as { items?: unknown[] }).items?.length !== 0,
+        },
+      );
       return reply.send(result);
     }
 
@@ -52,12 +69,30 @@ export async function registerYoutubeRoutes(app: FastifyInstance): Promise<void>
 
     const query = q.trim();
     if (summary === '1' || summary === 'true') {
-      const summaryPage = await youtube.searchSummary(query);
+      const summaryKey = `summary:${query.toLowerCase()}`;
+      const summaryPage = await searchRouteCache.getOrLoad(
+        summaryKey,
+        () => youtube.searchSummary(query),
+        {
+          ttlMs: CACHE_TTL_10_MIN,
+          bypass,
+          shouldCache: (v) => (v as { ranked?: unknown[] }).ranked?.length !== 0,
+        },
+      );
       return reply.send(summaryPage);
     }
 
     const filterValue = parseSearchFilter(filter) ?? (filter ? undefined : SearchFilter.SONG);
-    const result = await youtube.search(query, filterValue);
+    const searchKey = `search:${filter?.trim().toUpperCase() || 'SONG'}:${query.toLowerCase()}`;
+    const result = await searchRouteCache.getOrLoad(
+      searchKey,
+      () => youtube.search(query, filterValue),
+      {
+        ttlMs: CACHE_TTL_10_MIN,
+        bypass,
+        shouldCache: (v) => (v as { items?: unknown[] }).items?.length !== 0,
+      },
+    );
     return reply.send(result);
   });
 
@@ -66,10 +101,21 @@ export async function registerYoutubeRoutes(app: FastifyInstance): Promise<void>
       continuation?: string;
       browseId?: string;
       params?: string;
+      refresh?: string;
     };
   }>('/api/home', async (request, reply) => {
-    const { continuation, browseId, params } = request.query;
-    const homePage = await youtube.home(continuation, browseId, params);
+    const { continuation, browseId, params, refresh } = request.query;
+    const bypass = refresh === '1' || refresh === 'true';
+    const key = `home:${browseId ?? 'FEmusic_home'}:${params ?? ''}:${continuation ?? ''}`;
+    const homePage = await homeRouteCache.getOrLoad(
+      key,
+      () => youtube.home(continuation, browseId, params),
+      {
+        ttlMs: CACHE_TTL_15_MIN,
+        bypass,
+        shouldCache: (v) => ((v as { sections?: unknown[] }).sections?.length ?? 0) > 0,
+      },
+    );
     return reply.send(homePage);
   });
 

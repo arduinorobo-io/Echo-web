@@ -23,9 +23,9 @@ export async function registerMediaMetaRoutes(app: FastifyInstance): Promise<voi
     const track = request.query.track?.trim() ?? '';
     const artist = request.query.artist?.trim() ?? '';
 
-    if (!track || !artist) {
+    if (!track && !request.query.videoId?.trim()) {
       return reply.status(400).send({
-        error: 'Both track and artist query parameters are required',
+        error: 'track or videoId query parameter is required',
       });
     }
 
@@ -37,23 +37,33 @@ export async function registerMediaMetaRoutes(app: FastifyInstance): Promise<voi
         ? durationParsed
         : undefined;
 
-    const result = await getLyrics({
-      track,
-      artist,
-      duration,
-      album: request.query.album?.trim() || undefined,
-      videoId: request.query.videoId?.trim() || undefined,
-    });
+    try {
+      const result = await getLyrics({
+        track,
+        artist,
+        duration,
+        album: request.query.album?.trim() || undefined,
+        videoId: request.query.videoId?.trim() || undefined,
+      });
 
-    if (!result) {
+      if (!result) {
+        return reply.status(404).send({
+          error: 'Lyrics not found',
+          track,
+          artist,
+          lines: [],
+        });
+      }
+
+      return reply.send(result);
+    } catch (err) {
+      request.log.warn({ err, track, artist }, 'Lyrics lookup error');
       return reply.status(404).send({
-        error: 'Lyrics not found',
+        error: 'Lyrics unavailable',
         track,
         artist,
         lines: [],
       });
     }
-
-    return reply.send(result);
   });
 }

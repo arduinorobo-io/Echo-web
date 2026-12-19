@@ -1440,6 +1440,103 @@ export class InnerTubeClient {
     return { songs, albums, artists, playlists };
   }
 
+  private extractTimedLyricsLrc(node: unknown): string | null {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const found = this.extractTimedLyricsLrc(item);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    const obj = node as AnyJson;
+    if (Array.isArray(obj.timedLyricsData)) {
+      const lines: string[] = [];
+      for (const entry of obj.timedLyricsData as Array<{
+        lyricLine?: string;
+        cueRange?: { startTimeMilliseconds?: string | number };
+      }>) {
+        const text = typeof entry.lyricLine === 'string' ? entry.lyricLine.trim() : '';
+        const msRaw = Number(entry.cueRange?.startTimeMilliseconds ?? NaN);
+        if (!Number.isFinite(msRaw) || msRaw < 0) continue;
+        const totalSec = Math.floor(msRaw / 1000);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        const cs = Math.floor((msRaw % 1000) / 10);
+        const tag = `[${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}]`;
+        lines.push(`${tag} ${text}`);
+      }
+      if (lines.length > 0) return lines.join('\n');
+    }
+
+    for (const val of Object.values(obj)) {
+      if (val && typeof val === 'object') {
+        const found = this.extractTimedLyricsLrc(val);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  async lyrics(endpoint: BrowseEndpoint): Promise<{ syncedLrc: string | null; plainText: string | null }> {
+    const data = await this.post('browse', YouTubeClients.WEB_REMIX, {
+      context: buildClientContext(YouTubeClients.WEB_REMIX, this.locale, this.visitorData, null),
+      browseId: endpoint.browseId,
+      ...(endpoint.params ? { params: endpoint.params } : {}),
+    });
+
+    const syncedLrc = this.extractTimedLyricsLrc(data);
+
+    const contents: AnyJson[] = data.contents?.sectionListRenderer?.contents ?? [];
+    const descRuns: RawRun[] =
+      contents.find((c) => c?.musicDescriptionShelfRenderer)?.musicDescriptionShelfRenderer
+        ?.description?.runs ?? [];
+    const plainText =
+      descRuns.length > 0
+        ? descRuns
+            .map((r) => cleanApiText(r.text ?? ''))
+            .join('')
+            .trim()
+        : null;
+
+    return {
+      syncedLrc: syncedLrc || null,
+      plainText: plainText || null,
+    };
+  }
+
+  async lyricsByVideoId(
+    videoId: string,
+  ): Promise<{ syncedLrc: string | null; plainText: string | null } | null> {
+    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
+    try {
+      const data = await this.post('next', YouTubeClients.WEB_REMIX, {
+        context: buildClientContext(
+          YouTubeClients.WEB_REMIX,
+          this.locale,
+          this.visitorData,
+          this.dataSyncId,
+        ),
+        videoId,
+      });
+
+      const tabs: AnyJson[] =
+        data.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+          ?.watchNextTabbedResultsRenderer?.tabs ?? [];
+      const lyricsBrowseId = tabs[1]?.tabRenderer?.endpoint?.browseEndpoint?.browseId as
+        | string
+        | undefined;
+      if (!lyricsBrowseId) return null;
+
+      return await this.lyrics({ browseId: lyricsBrowseId });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[InnerTube Lyrics] failed for videoId="${videoId}": ${msg}`);
+      return null;
+    }
+  }
+
   async player(
     videoId: string,
     client: YouTubeClientConfig,

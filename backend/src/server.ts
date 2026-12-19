@@ -26,11 +26,13 @@ async function buildServer() {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
 
-  app.get('/health', async () => {
-    return {
+  app.get('/health', async (_request, reply) => {
+    return reply.status(200).send({
+      ok: true,
+      timestamp: Date.now(),
       status: 'ok',
       streamMode: process.env.STREAM_MODE ?? config.streamMode,
-    };
+    });
   });
 
   await registerYoutubeRoutes(app);

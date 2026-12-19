@@ -14,17 +14,24 @@ import {
   formatArtists,
   upgradeThumbnail,
   type AnimationIntensity,
+  type InteractionSignalType,
   type LyricsResult,
   type MoodType,
   type SongItem,
   type SponsorBlockSegment,
 } from '@/lib/types';
+import { useFeedCacheStore } from './useFeedCacheStore';
 import { useOfflineStore } from './useOfflineStore';
+import { useUiStore } from './useUiStore';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 export type RightDrawerTab = 'queue' | 'lyrics' | null;
 
+const REPEAT_MODE_STORAGE_KEY = 'auralis_repeat_mode';
 const YOUTUBE_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+const COMPLETION_THRESHOLD_RATIO = 0.80;
+const HEARTBEAT_FLUSH_INTERVAL_MS = 25_000;
+
 export function isValidYoutubeVideoId(id?: string | null): boolean {
   return Boolean(id && YOUTUBE_VIDEO_ID_RE.test(id));
 }
@@ -84,11 +91,14 @@ interface PlayerState {
   animationIntensity: AnimationIntensity;
   adaptivePalette: AdaptivePalette | null;
 
-  // Internal play tracking for stats
+  // Internal play tracking for stats & recommendation signals
   trackListenedMs: number;
+  unflushedMs: number;
+  hasCompletedCurrentPlay: boolean;
   lastRadioFetchedForId: string | null;
 
   // Actions
+  hydratePreferences: () => void;
   playTrack: (song: SongItem, queueList?: SongItem[], index?: number) => Promise<void>;
   togglePlay: () => void;
   setPlaying: (playing: boolean) => void;
@@ -101,15 +111,20 @@ interface PlayerState {
   toggleMute: () => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
+  cycleRepeatMode: () => void;
   setRightDrawerTab: (tab: RightDrawerTab) => void;
   toggleRightDrawer: (tab: Exclude<RightDrawerTab, null>) => void;
   setFullscreen: (open: boolean) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
 
   addToQueue: (song: SongItem) => void;
+  playNext: (song: SongItem) => void;
   playNextInQueue: (song: SongItem) => void;
   removeFromQueue: (index: number) => void;
+  clearQueue: () => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
+  startSongRadio: (song: SongItem) => Promise<void>;
+  flushCurrentStatsSnapshot: (opts?: { skipped?: boolean; completed?: boolean }) => Promise<void>;
 
   setMoodOverride: (mood: MoodType | null) => void;
   setAnimationIntensity: (intensity: AnimationIntensity) => void;
@@ -117,13 +132,54 @@ interface PlayerState {
   getAccentColor: () => string;
 }
 
-async function flushTrackStats(
-  song: SongItem | null,
-  listenedMs: number,
-  durationSec: number,
-  skipped: boolean,
-): Promise<void> {
-  if (!song || listenedMs <= 1000) return;
+function dispatchSignal(type: InteractionSignalType, song: SongItem): void {
+  const artist = formatArtists(song.artists);
+  useFeedCacheStore.getState().recordLocalSignal({
+    type,
+    songId: song.id,
+    title: song.title,
+    artist,
+    timestampMs: Date.now(),
+  });
+  void api
+    .recordRecommendationSignal({
+      type,
+      songId: song.id,
+      title: song.title,
+      artist,
+    })
+    .catch(() => {});
+}
+
+async function postPlayStats(params: {
+  song: SongItem | null;
+  listenedMs: number;
+  durationSec: number;
+  completed?: boolean;
+  skipped: boolean;
+}): Promise<void> {
+  const { song, listenedMs, durationSec, completed, skipped } = params;
+  if (!song || (listenedMs <= 1000 && !completed)) return;
+
+  const effectiveDur = durationSec > 0 ? durationSec : (song.duration ?? 0);
+  const resolvedCompleted =
+    Boolean(completed) ||
+    (effectiveDur > 0 ? listenedMs / (effectiveDur * 1000) >= COMPLETION_THRESHOLD_RATIO : false);
+
+  useFeedCacheStore.getState().recordLocalPlay({
+    song,
+    listenedMs,
+    completed: resolvedCompleted,
+    skipped: !resolvedCompleted && skipped,
+  });
+  useFeedCacheStore.getState().invalidateStatsCache();
+
+  if (resolvedCompleted) {
+    dispatchSignal('full_play', song);
+  } else if (skipped && listenedMs < 30_000) {
+    dispatchSignal('early_skip', song);
+  }
+
   const token = await getAccessToken();
   if (!token) return;
   try {
@@ -132,9 +188,10 @@ async function flushTrackStats(
       title: song.title,
       artist: formatArtists(song.artists),
       artworkUrl: song.thumbnail || null,
-      durationSec: durationSec > 0 ? durationSec : (song.duration ?? undefined),
+      durationSec: effectiveDur > 0 ? effectiveDur : undefined,
       listenedMs,
-      skipped,
+      completed: resolvedCompleted,
+      skipped: !resolvedCompleted && skipped,
     });
   } catch {
     // Non-fatal telemetry
@@ -170,12 +227,54 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   adaptivePalette: null,
 
   trackListenedMs: 0,
+  unflushedMs: 0,
+  hasCompletedCurrentPlay: false,
   lastRadioFetchedForId: null,
+
+  hydratePreferences: () => {
+    if (typeof window === 'undefined') return;
+    const savedRepeat = window.localStorage.getItem(REPEAT_MODE_STORAGE_KEY);
+    if (savedRepeat === 'off' || savedRepeat === 'all' || savedRepeat === 'one') {
+      set({ repeatMode: savedRepeat });
+    }
+  },
+
+  flushCurrentStatsSnapshot: async (opts) => {
+    const s = get();
+    if (!s.currentTrack) return;
+    const msToSend = s.unflushedMs;
+    const shouldComplete = Boolean(opts?.completed && !s.hasCompletedCurrentPlay);
+    if (msToSend <= 1000 && !shouldComplete) return;
+
+    set({
+      unflushedMs: 0,
+      hasCompletedCurrentPlay: s.hasCompletedCurrentPlay || shouldComplete,
+    });
+
+    await postPlayStats({
+      song: s.currentTrack,
+      listenedMs: msToSend,
+      durationSec: s.duration,
+      completed: shouldComplete,
+      skipped: Boolean(opts?.skipped),
+    });
+  },
 
   playTrack: async (song, queueList, index) => {
     const prev = get();
-    if (prev.currentTrack && prev.currentTrack.id !== song.id) {
-      void flushTrackStats(prev.currentTrack, prev.trackListenedMs, prev.duration, true);
+    if (prev.currentTrack) {
+      if (prev.currentTrack.id === song.id && prev.trackListenedMs > 10_000) {
+        dispatchSignal('repeat_listen', song);
+      }
+      if (prev.currentTrack.id !== song.id) {
+        void postPlayStats({
+          song: prev.currentTrack,
+          listenedMs: prev.unflushedMs,
+          durationSec: prev.duration,
+          completed: prev.hasCompletedCurrentPlay,
+          skipped: !prev.hasCompletedCurrentPlay,
+        });
+      }
     }
 
     let nextQueue = prev.queue;
@@ -202,8 +301,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const hasOffline = useOfflineStore.getState().downloadedIds.has(song.id);
     const hasValidYtId = isValidYoutubeVideoId(song.id);
 
-    // Fast path: if not cached offline and has an 11-char YouTube ID, enter iframe mode immediately
-    // with zero blocking round-trip to Render /api/stream.
     const immediateIframe = !hasOffline && hasValidYtId;
 
     set({
@@ -217,6 +314,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: song.duration && song.duration > 0 ? song.duration : 0,
       trackListenedMs: 0,
+      unflushedMs: 0,
+      hasCompletedCurrentPlay: false,
       lyrics: null,
       lyricsLoading: true,
       sponsorSegments: [],
@@ -226,7 +325,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (immediateIframe) {
       iframeLoadHandler?.(song.id);
     } else {
-      // Check IndexedDB offline cache before streaming over network
       const offlineCached = await getOfflineTrack(song.id).catch(() => null);
       if (get().currentTrack?.id !== song.id) return;
 
@@ -242,7 +340,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
               : get().duration,
         });
       } else {
-        // Fallback backend stream resolution only for non-YouTube IDs
         api
           .resolveStream(song.id)
           .then((res) => {
@@ -266,7 +363,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
     }
 
-    // Extract dynamic Cover Art Palette for Adaptive mode
     if (artUrl) {
       extractAdaptivePalette(artUrl).then((palette) => {
         if (get().currentTrack?.id === song.id && palette) {
@@ -275,14 +371,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       });
     }
 
-    // Fetch SponsorBlock skip segments
     api.sponsorblock(song.id).then((segments) => {
       if (get().currentTrack?.id === song.id) {
         set({ sponsorSegments: segments });
       }
     });
 
-    // Fetch synced lyrics & refine mood classification with lyric keywords
     api
       .lyrics({
         track: song.title,
@@ -309,30 +403,37 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (nextQueue.length - nextIndex <= 2 && prev.lastRadioFetchedForId !== song.id) {
       set({ lastRadioFetchedForId: song.id });
       api
-        .musicFlowNext({
-          nowPlayingVideoId: song.id,
-          seenSongIds: nextQueue.map((s) => s.id),
-          limit: 10,
+        .recommendationsRadio(song.id, {
+          title: song.title,
+          artist: formatArtists(song.artists),
+          limit: 12,
         })
-        .then((flow) => {
+        .then((radioRes) => {
           const state = get();
           const existingIds = new Set(state.queue.map((q) => q.id));
-          const additions = flow.items
-            .map((it) => it.song)
-            .filter((s) => !existingIds.has(s.id));
+          const additions = radioRes.items.filter((s) => !existingIds.has(s.id));
           if (additions.length > 0) {
             set({ queue: [...state.queue, ...additions] });
           }
         })
-        .catch(async () => {
-          const radio = await api.radio(song.id).catch(() => null);
-          if (!radio?.items?.length) return;
-          const state = get();
-          const existingIds = new Set(state.queue.map((q) => q.id));
-          const additions = radio.items.filter((s) => !existingIds.has(s.id));
-          if (additions.length > 0) {
-            set({ queue: [...state.queue, ...additions] });
-          }
+        .catch(() => {
+          api
+            .musicFlowNext({
+              nowPlayingVideoId: song.id,
+              seenSongIds: nextQueue.map((s) => s.id),
+              limit: 10,
+            })
+            .then((flow) => {
+              const state = get();
+              const existingIds = new Set(state.queue.map((q) => q.id));
+              const additions = flow.items
+                .map((it) => it.song)
+                .filter((s) => !existingIds.has(s.id));
+              if (additions.length > 0) {
+                set({ queue: [...state.queue, ...additions] });
+              }
+            })
+            .catch(() => {});
         });
     }
   },
@@ -344,30 +445,57 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       playbackHandler?.play();
     } else {
       playbackHandler?.pause();
+      void get().flushCurrentStatsSnapshot({ skipped: false });
     }
   },
+
   setPlaying: (playing) => {
     set({ isPlaying: playing });
     if (playing) {
       playbackHandler?.play();
     } else {
       playbackHandler?.pause();
+      void get().flushCurrentStatsSnapshot({ skipped: false });
     }
   },
 
   nextTrack: async (options) => {
     const state = get();
-    if (state.queue.length === 0) return;
+    if (state.queue.length === 0 && !state.currentTrack) return;
 
     const skipped = !options?.auto;
-    if (state.currentTrack) {
-      void flushTrackStats(state.currentTrack, state.trackListenedMs, state.duration, skipped);
-    }
 
     if (options?.auto && state.repeatMode === 'one' && state.currentTrack) {
+      await postPlayStats({
+        song: state.currentTrack,
+        listenedMs: state.unflushedMs,
+        durationSec: state.duration,
+        completed: true,
+        skipped: false,
+      });
+      dispatchSignal('repeat_listen', state.currentTrack);
       seekHandler?.(0);
-      set({ currentTime: 0, isPlaying: true, trackListenedMs: 0 });
+      playbackHandler?.play();
+      set({
+        currentTime: 0,
+        isPlaying: true,
+        isLoading: false,
+        trackListenedMs: 0,
+        unflushedMs: 0,
+        hasCompletedCurrentPlay: false,
+      });
       return;
+    }
+
+    if (state.currentTrack) {
+      void postPlayStats({
+        song: state.currentTrack,
+        listenedMs: state.unflushedMs,
+        durationSec: state.duration,
+        completed: state.hasCompletedCurrentPlay || Boolean(options?.auto),
+        skipped: skipped && !state.hasCompletedCurrentPlay,
+      });
+      set({ unflushedMs: 0 });
     }
 
     let nextIdx: number;
@@ -380,10 +508,34 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
 
     if (nextIdx >= state.queue.length) {
-      if (state.repeatMode === 'all') {
+      if (state.repeatMode === 'all' && state.queue.length > 0) {
         nextIdx = 0;
+      } else if (state.currentTrack) {
+        // repeatMode === 'off': fetch fresh recommendations so playback can continue cleanly
+        try {
+          set({ isLoading: true });
+          const seed = state.currentTrack;
+          const radio = await api
+            .recommendationsRadio(seed.id, {
+              title: seed.title,
+              artist: formatArtists(seed.artists),
+              limit: 12,
+            })
+            .catch(() => null);
+          const existingIds = new Set(get().queue.map((q) => q.id));
+          const additions = (radio?.items ?? []).filter((s) => !existingIds.has(s.id));
+          if (additions.length > 0) {
+            const updatedQueue = [...get().queue, ...additions];
+            await get().playTrack(updatedQueue[state.queue.length], updatedQueue, state.queue.length);
+            return;
+          }
+        } catch {
+          // Fall through to stop cleanly
+        }
+        set({ isPlaying: false, isLoading: false });
+        return;
       } else {
-        set({ isPlaying: false });
+        set({ isPlaying: false, isLoading: false });
         return;
       }
     }
@@ -414,21 +566,65 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({ currentTime: clamped });
   },
 
-  setTime: (currentTime, deltaMs = 0) =>
-    set((s) => ({
+  setTime: (currentTime, deltaMs = 0) => {
+    const safeDelta = Math.max(0, deltaMs);
+    const prev = get();
+    const nextTotal = prev.trackListenedMs + safeDelta;
+    const nextUnflushed = prev.unflushedMs + safeDelta;
+
+    set({
       currentTime,
-      trackListenedMs: s.trackListenedMs + Math.max(0, deltaMs),
-    })),
+      trackListenedMs: nextTotal,
+      unflushedMs: nextUnflushed,
+    });
+
+    const song = prev.currentTrack;
+    if (!song || !prev.isPlaying) return;
+
+    const effDurationSec = prev.duration > 0 ? prev.duration : (song.duration ?? 0);
+    const crossedFullThreshold =
+      !prev.hasCompletedCurrentPlay &&
+      effDurationSec > 0 &&
+      nextTotal >= effDurationSec * 1000 * COMPLETION_THRESHOLD_RATIO;
+
+    if (crossedFullThreshold) {
+      set({ unflushedMs: 0, hasCompletedCurrentPlay: true });
+      void postPlayStats({
+        song,
+        listenedMs: nextUnflushed,
+        durationSec: effDurationSec,
+        completed: true,
+        skipped: false,
+      });
+    } else if (nextUnflushed >= HEARTBEAT_FLUSH_INTERVAL_MS) {
+      set({ unflushedMs: 0 });
+      void postPlayStats({
+        song,
+        listenedMs: nextUnflushed,
+        durationSec: effDurationSec,
+        completed: false,
+        skipped: false,
+      });
+    }
+  },
 
   setDuration: (duration) => set({ duration }),
 
   setVolume: (volume) => set({ volume: Math.max(0, Math.min(1, volume)), muted: volume === 0 }),
   toggleMute: () => set((s) => ({ muted: !s.muted })),
   toggleShuffle: () => set((s) => ({ shuffle: !s.shuffle })),
-  cycleRepeat: () =>
-    set((s) => ({
-      repeatMode: s.repeatMode === 'off' ? 'all' : s.repeatMode === 'all' ? 'one' : 'off',
-    })),
+
+  cycleRepeatMode: () => {
+    set((s) => {
+      const next: RepeatMode =
+        s.repeatMode === 'off' ? 'all' : s.repeatMode === 'all' ? 'one' : 'off';
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(REPEAT_MODE_STORAGE_KEY, next);
+      }
+      return { repeatMode: next };
+    });
+  },
+  cycleRepeat: () => get().cycleRepeatMode(),
 
   setRightDrawerTab: (tab) => set({ rightDrawerTab: tab }),
   toggleRightDrawer: (tab) =>
@@ -438,29 +634,39 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setFullscreen: (open) => set({ isFullscreen: open }),
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
 
-  addToQueue: (song) =>
-    set((s) => {
-      if (s.queue.some((q) => q.id === song.id)) return s;
-      const nextQueue = [...s.queue, song];
-      if (!s.currentTrack) {
-        void get().playTrack(song, nextQueue, 0);
-        return s;
-      }
-      return { queue: nextQueue };
-    }),
+  addToQueue: (song) => {
+    const s = get();
+    if (!s.currentTrack) {
+      useUiStore.getState().showToast('Added to queue', 'success');
+      dispatchSignal('add_to_queue', song);
+      void get().playTrack(song, [song], 0);
+      return;
+    }
+    set({ queue: [...s.queue, song] });
+    useUiStore.getState().showToast('Added to queue', 'success');
+    dispatchSignal('add_to_queue', song);
+  },
 
-  playNextInQueue: (song) =>
-    set((s) => {
-      if (!s.currentTrack) {
-        void get().playTrack(song, [song], 0);
-        return s;
-      }
-      const filtered = s.queue.filter((q) => q.id !== song.id);
-      const currIdx = filtered.findIndex((q) => q.id === s.currentTrack?.id);
-      const insertAt = currIdx >= 0 ? currIdx + 1 : 0;
-      filtered.splice(insertAt, 0, song);
-      return { queue: filtered, currentIndex: Math.max(0, currIdx) };
-    }),
+  playNext: (song) => {
+    const s = get();
+    if (!s.currentTrack) {
+      useUiStore.getState().showToast('Playing next', 'success');
+      dispatchSignal('add_to_queue', song);
+      void get().playTrack(song, [song], 0);
+      return;
+    }
+    const nextQueue = [...s.queue];
+    const currIdx = nextQueue.findIndex((q, idx) => idx === s.currentIndex && q.id === s.currentTrack?.id);
+    const activeIdx = currIdx >= 0 ? currIdx : Math.max(0, s.currentIndex);
+    // Avoid immediate duplicate right at activeIdx + 1
+    if (nextQueue[activeIdx + 1]?.id !== song.id) {
+      nextQueue.splice(activeIdx + 1, 0, song);
+    }
+    set({ queue: nextQueue, currentIndex: activeIdx });
+    useUiStore.getState().showToast('Playing next', 'success');
+    dispatchSignal('add_to_queue', song);
+  },
+  playNextInQueue: (song) => get().playNext(song),
 
   removeFromQueue: (index) =>
     set((s) => {
@@ -474,6 +680,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       }
       return { queue: next, currentIndex: nextIndex };
     }),
+
+  clearQueue: () => {
+    const s = get();
+    if (s.currentTrack) {
+      set({ queue: [s.currentTrack], currentIndex: 0 });
+    } else {
+      set({ queue: [], currentIndex: -1 });
+    }
+    useUiStore.getState().showToast('Queue cleared');
+  },
 
   reorderQueue: (fromIndex, toIndex) =>
     set((s) => {
@@ -493,6 +709,36 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const newCurrIdx = currentId ? next.findIndex((q) => q.id === currentId) : s.currentIndex;
       return { queue: next, currentIndex: newCurrIdx };
     }),
+
+  startSongRadio: async (song) => {
+    useUiStore.getState().showToast(`Starting ${song.title} Radio...`);
+    try {
+      const radio = await api
+        .recommendationsRadio(song.id, {
+          title: song.title,
+          artist: formatArtists(song.artists),
+          limit: 20,
+        })
+        .catch(() => api.radio(song.id));
+
+      const radioItems = (radio.items ?? []).filter((item) => item.id !== song.id);
+      const curr = get().currentTrack;
+      if (curr && curr.id === song.id) {
+        const prefix = get().queue.slice(0, Math.max(0, get().currentIndex) + 1);
+        set({
+          queue: prefix.length > 0 ? [...prefix, ...radioItems] : [song, ...radioItems],
+          lastRadioFetchedForId: song.id,
+        });
+      } else {
+        const newQueue = [song, ...radioItems];
+        set({ lastRadioFetchedForId: song.id });
+        await get().playTrack(song, newQueue, 0);
+      }
+      useUiStore.getState().showToast('Started Song Radio', 'success');
+    } catch {
+      useUiStore.getState().showToast('Could not load radio tracks right now', 'error');
+    }
+  },
 
   setMoodOverride: (mood) => set({ moodOverride: mood }),
   setAnimationIntensity: (intensity) => set({ animationIntensity: intensity }),

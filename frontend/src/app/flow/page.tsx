@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HeartBurstButton } from '@/components/HeartBurstButton';
 import { OneUiWaveSlider } from '@/components/OneUiWaveSlider';
+import { SongActionMenu } from '@/components/SongActionMenu';
 import { api } from '@/lib/api';
 import { formatArtists, upgradeThumbnail, type MusicFlowItem } from '@/lib/types';
 import { useLibraryStore } from '@/store/useLibraryStore';
@@ -288,15 +289,18 @@ export default function MusicFlowPage() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleFeedback('not_interested')}
-            title="Never recommend this track again"
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs text-white/70 transition hover:bg-red-500/20 hover:text-red-200"
-          >
-            <XCircle size={14} />
-            <span>Hide</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <SongActionMenu track={activeItem.song} size={16} />
+            <button
+              type="button"
+              onClick={() => void handleFeedback('not_interested')}
+              title="Never recommend this track again"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs text-white/70 transition hover:bg-red-500/20 hover:text-red-200"
+            >
+              <XCircle size={14} />
+              <span>Hide</span>
+            </button>
+          </div>
         </div>
       </div>
 

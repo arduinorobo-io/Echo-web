@@ -146,6 +146,29 @@ export interface SponsorBlockSegment {
   end: number;
 }
 
+export interface DailyMixCluster {
+  id: string;
+  title: string;
+  subtitle: string;
+  vibe: string;
+  songs: SongItem[];
+}
+
+export interface SongRadioResponse {
+  seedVideoId: string;
+  title: string;
+  items: SongItem[];
+  familiarCount: number;
+  discoveryCount: number;
+}
+
+export type InteractionSignalType =
+  | 'like_save'
+  | 'repeat_listen'
+  | 'full_play'
+  | 'add_to_queue'
+  | 'early_skip';
+
 export interface HomeRecommendationsResponse {
   personalized: boolean;
   timeOfDay: string;
@@ -156,6 +179,7 @@ export interface HomeRecommendationsResponse {
     songs: SongItem[];
     source: string;
   } | null;
+  dailyMixes?: DailyMixCluster[];
   topGenres: Array<{ genre: string; weight: number }>;
   youtubeSections: HomeSection[];
   spotify: {
