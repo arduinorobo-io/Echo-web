@@ -2,6 +2,7 @@
 
 import { create } from 'zustand';
 import { api } from '@/lib/api';
+import { getCircadianTheme } from '@/lib/circadian';
 import { getOfflineTrack } from '@/lib/offlineStorage';
 import {
   classifyTrackMood,
@@ -23,6 +24,7 @@ import {
 import { DASHBOARD_MOOD_THEMES, useDashboardStore } from './useDashboardStore';
 import { useFeedCacheStore } from './useFeedCacheStore';
 import { useOfflineStore } from './useOfflineStore';
+import { usePersonalVaultStore } from './usePersonalVaultStore';
 import { useUiStore } from './useUiStore';
 
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -33,6 +35,7 @@ export type CinemaViewMode = 'song' | 'video';
 
 const REPEAT_MODE_STORAGE_KEY = 'auralis_repeat_mode';
 const SPONSORBLOCK_STORAGE_KEY = 'auralis_sponsorblock_enabled';
+const SOFT_RAMP_STORAGE_KEY = 'auralis_soft_ramp_v1';
 const YOUTUBE_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const COMPLETION_THRESHOLD_RATIO = 0.80;
 const HEARTBEAT_FLUSH_INTERVAL_MS = 25_000;
@@ -98,6 +101,8 @@ interface PlayerState {
   lyricsLoading: boolean;
   sponsorSegments: SponsorBlockSegment[];
   sponsorBlockEnabled: boolean;
+  softVolumeRamp: boolean;
+  gestureModeOpen: boolean;
 
   // A-B Loop markers
   abLoopA: number | null;
@@ -111,6 +116,7 @@ interface PlayerState {
 
   detectedMood: MoodType;
   moodOverride: MoodType | null;
+  hasManualMoodOverride: boolean;
   animationIntensity: AnimationIntensity;
   adaptivePalette: AdaptivePalette | null;
 
@@ -142,6 +148,8 @@ interface PlayerState {
   setCinemaViewMode: (mode: CinemaViewMode) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setSponsorBlockEnabled: (enabled: boolean) => void;
+  setSoftVolumeRamp: (enabled: boolean) => void;
+  setGestureModeOpen: (open: boolean) => void;
 
   toggleAbLoop: () => void;
   clearAbLoop: () => void;
@@ -255,6 +263,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   lyricsLoading: false,
   sponsorSegments: [],
   sponsorBlockEnabled: true,
+  softVolumeRamp: true,
+  gestureModeOpen: false,
 
   abLoopA: null,
   abLoopB: null,
@@ -266,6 +276,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   detectedMood: 'adaptive',
   moodOverride: null,
+  hasManualMoodOverride: false,
   animationIntensity: 'full',
   adaptivePalette: null,
 
@@ -278,11 +289,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (typeof window === 'undefined') return;
     const savedRepeat = window.localStorage.getItem(REPEAT_MODE_STORAGE_KEY);
     const savedSb = window.localStorage.getItem(SPONSORBLOCK_STORAGE_KEY);
+    const savedRamp = window.localStorage.getItem(SOFT_RAMP_STORAGE_KEY);
     set({
       ...(savedRepeat === 'off' || savedRepeat === 'all' || savedRepeat === 'one'
         ? { repeatMode: savedRepeat }
         : {}),
       ...(savedSb === 'false' ? { sponsorBlockEnabled: false } : {}),
+      ...(savedRamp === 'false' ? { softVolumeRamp: false } : {}),
     });
   },
 
@@ -463,8 +476,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         })
         .then((radioRes) => {
           const state = get();
+          const vault = usePersonalVaultStore.getState();
           const existingIds = new Set(state.queue.map((q) => q.id));
-          const additions = radioRes.items.filter((s) => !existingIds.has(s.id));
+          const additions = vault
+            .filterSongs(radioRes.items)
+            .filter((s) => !existingIds.has(s.id));
           if (additions.length > 0) {
             set({ queue: [...state.queue, ...additions] });
           }
@@ -478,9 +494,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
             })
             .then((flow) => {
               const state = get();
+              const vault = usePersonalVaultStore.getState();
               const existingIds = new Set(state.queue.map((q) => q.id));
-              const additions = flow.items
-                .map((it) => it.song)
+              const additions = vault
+                .filterSongs(flow.items.map((it) => it.song))
                 .filter((s) => !existingIds.has(s.id));
               if (additions.length > 0) {
                 set({ queue: [...state.queue, ...additions] });
@@ -576,18 +593,33 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({ unflushedMs: 0 });
     }
 
+    const vault = usePersonalVaultStore.getState();
     let nextIdx: number;
     if (state.shuffle && state.queue.length > 1) {
-      do {
-        nextIdx = Math.floor(Math.random() * state.queue.length);
-      } while (nextIdx === state.currentIndex);
+      const eligibleIndices: number[] = [];
+      for (let i = 0; i < state.queue.length; i += 1) {
+        if (i !== state.currentIndex && !vault.isSongSnoozed(state.queue[i])) {
+          eligibleIndices.push(i);
+        }
+      }
+      if (eligibleIndices.length > 0) {
+        nextIdx = eligibleIndices[Math.floor(Math.random() * eligibleIndices.length)];
+      } else {
+        do {
+          nextIdx = Math.floor(Math.random() * state.queue.length);
+        } while (nextIdx === state.currentIndex);
+      }
     } else {
       nextIdx = state.currentIndex + 1;
+      while (nextIdx < state.queue.length && vault.isSongSnoozed(state.queue[nextIdx])) {
+        nextIdx += 1;
+      }
     }
 
     if (nextIdx >= state.queue.length) {
       if (state.repeatMode === 'all' && state.queue.length > 0) {
-        nextIdx = 0;
+        const firstAllowed = state.queue.findIndex((s) => !vault.isSongSnoozed(s));
+        nextIdx = firstAllowed >= 0 ? firstAllowed : 0;
       } else if (state.currentTrack) {
         try {
           set({ isLoading: true });
@@ -600,7 +632,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
             })
             .catch(() => null);
           const existingIds = new Set(get().queue.map((q) => q.id));
-          const additions = (radio?.items ?? []).filter((s) => !existingIds.has(s.id));
+          const additions = vault
+            .filterSongs(radio?.items ?? [])
+            .filter((s) => !existingIds.has(s.id));
           if (additions.length > 0) {
             const updatedQueue = [...get().queue, ...additions];
             await get().playTrack(updatedQueue[state.queue.length], updatedQueue, state.queue.length);
@@ -723,6 +757,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       window.localStorage.setItem(SPONSORBLOCK_STORAGE_KEY, enabled ? 'true' : 'false');
     }
   },
+
+  setSoftVolumeRamp: (enabled) => {
+    set({ softVolumeRamp: enabled });
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(SOFT_RAMP_STORAGE_KEY, enabled ? 'true' : 'false');
+    }
+  },
+
+  setGestureModeOpen: (gestureModeOpen) => set({ gestureModeOpen }),
 
   toggleAbLoop: () => {
     const s = get();
@@ -921,7 +964,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         })
         .catch(() => api.radio(song.id));
 
-      const radioItems = (radio.items ?? []).filter((item) => item.id !== song.id);
+      const radioItems = usePersonalVaultStore
+        .getState()
+        .filterSongs(radio.items ?? [])
+        .filter((item) => item.id !== song.id);
       const curr = get().currentTrack;
       if (curr && curr.id === song.id) {
         const prefix = get().queue.slice(0, Math.max(0, get().currentIndex) + 1);
@@ -940,7 +986,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  setMoodOverride: (mood) => set({ moodOverride: mood }),
+  setMoodOverride: (mood) => set({ moodOverride: mood, hasManualMoodOverride: true }),
   setAnimationIntensity: (intensity) => set({ animationIntensity: intensity }),
 
   getEffectiveMood: () => {
@@ -950,13 +996,30 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   getAccentColor: () => {
     const s = get();
-    const dashTheme = useDashboardStore.getState().moodTheme;
-    if (dashTheme !== 'adaptive') {
-      return DASHBOARD_MOOD_THEMES[dashTheme].accentHex;
+    const dashState = useDashboardStore.getState();
+    if (dashState.moodTheme !== 'adaptive') {
+      return DASHBOARD_MOOD_THEMES[dashState.moodTheme].accentHex;
     }
-    const mood = s.moodOverride ?? s.detectedMood;
+    const manualMood = s.moodOverride ?? (s.hasManualMoodOverride ? 'adaptive' : null);
+    if (manualMood) {
+      if (manualMood === 'adaptive' && s.adaptivePalette) {
+        return s.adaptivePalette.accentHex;
+      }
+      return MOOD_THEMES[manualMood].accentHex;
+    }
+    const circadian =
+      dashState.circadianMoodEnabled && !dashState.manualThemeTouched
+        ? getCircadianTheme()
+        : null;
+    if (!s.currentTrack && circadian && circadian.period !== 'daylight') {
+      return circadian.accentHex;
+    }
+    const mood = s.detectedMood;
     if (mood === 'adaptive' && s.adaptivePalette) {
       return s.adaptivePalette.accentHex;
+    }
+    if (mood === 'adaptive' && circadian && circadian.period !== 'daylight') {
+      return circadian.accentHex;
     }
     return MOOD_THEMES[mood].accentHex;
   },

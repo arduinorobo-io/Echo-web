@@ -1,6 +1,7 @@
 'use client';
 
 import { motion } from 'framer-motion';
+import { getCircadianTheme } from '@/lib/circadian';
 import { MOOD_THEMES } from '@/lib/moodEngine';
 import { DASHBOARD_MOOD_THEMES, useDashboardStore } from '@/store/useDashboardStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
@@ -12,15 +13,28 @@ export function AmbientMeshLayer({
 }) {
   const ambientMeshEnabled = useDashboardStore((s) => s.ambientMeshEnabled);
   const moodTheme = useDashboardStore((s) => s.moodTheme);
+  const circadianMoodEnabled = useDashboardStore((s) => s.circadianMoodEnabled);
+  const manualThemeTouched = useDashboardStore((s) => s.manualThemeTouched);
   const adaptivePalette = usePlayerStore((s) => s.adaptivePalette);
   const detectedMood = usePlayerStore((s) => s.detectedMood);
   const moodOverride = usePlayerStore((s) => s.moodOverride);
+  const hasManualMoodOverride = usePlayerStore((s) => s.hasManualMoodOverride);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
 
   if (!ambientMeshEnabled) return null;
 
   const effectiveMood = moodOverride ?? detectedMood;
   const preset = DASHBOARD_MOOD_THEMES[moodTheme];
   const moodBase = MOOD_THEMES[effectiveMood];
+
+  const circadianEligible =
+    circadianMoodEnabled &&
+    moodTheme === 'adaptive' &&
+    !manualThemeTouched &&
+    moodOverride === null &&
+    !hasManualMoodOverride;
+  const circadian = circadianEligible ? getCircadianTheme() : null;
+  const circadianActive = Boolean(circadian && circadian.period !== 'daylight');
 
   const useDashOverride = moodTheme !== 'adaptive';
   const useCoverAdaptive = !useDashOverride && effectiveMood === 'adaptive' && adaptivePalette;
@@ -29,26 +43,41 @@ export function AmbientMeshLayer({
     ? preset.accentHex
     : useCoverAdaptive
       ? adaptivePalette.accentHex
-      : moodBase.accentHex;
+      : !currentTrack && circadianActive && circadian
+        ? circadian.accentHex
+        : moodBase.accentHex;
   const c2 = useDashOverride
     ? preset.secondaryHex
     : useCoverAdaptive
       ? adaptivePalette.secondaryHex
-      : moodBase.secondaryHex;
+      : circadianActive && circadian
+        ? circadian.secondaryHex
+        : moodBase.secondaryHex;
   const c3 = useDashOverride
     ? preset.bgStops[1]
     : useCoverAdaptive
       ? adaptivePalette.tertiaryHex
       : moodBase.particleColor;
 
-  const opacity = variant === 'cinema' ? 0.36 * preset.ambientStrength : 0.16 * preset.ambientStrength;
+  const baseStrength =
+    circadianActive && circadian?.period === 'late_night'
+      ? 0.72 * preset.ambientStrength
+      : preset.ambientStrength;
+  const opacity = variant === 'cinema' ? 0.36 * baseStrength : 0.16 * baseStrength;
 
   return (
     <div
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 overflow-hidden select-none"
-      style={{ zIndex: variant === 'cinema' ? 0 : 1, opacity: Math.min(0.6, opacity) }}
+      style={{ zIndex: variant === 'cinema' ? 0 : 1 }}
     >
+      {circadianActive && circadian?.overlayGradient && (
+        <div
+          className="absolute inset-0 transition-opacity duration-1000"
+          style={{ background: circadian.overlayGradient }}
+        />
+      )}
+      <div className="absolute inset-0" style={{ opacity: Math.min(0.6, opacity) }}>
       <motion.div
         animate={{
           x: ['-4%', '5%', '-2%'],
@@ -79,6 +108,7 @@ export function AmbientMeshLayer({
         className="absolute bottom-0 left-1/3 h-[340px] w-[340px] rounded-full blur-[120px] will-change-transform"
         style={{ backgroundColor: c3 }}
       />
+      </div>
     </div>
   );
 }

@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "react-grid-layout/css/styles.css";
+@import "react-resizable/css/styles.css";
 
 :root {
   color-scheme: dark;
@@ -114,7 +116,7 @@ body {
 
 .auralis-card-grid {
   display: grid;
-  gap: 1rem;
+  gap: 0.875rem;
   grid-template-columns: repeat(
     auto-fill,
     minmax(min(100%, var(--auralis-widget-card-width, var(--auralis-card-width))), 1fr)
@@ -140,4 +142,110 @@ body {
 .auralis-row-thumb {
   width: var(--auralis-widget-thumb, var(--auralis-row-thumb));
   height: var(--auralis-widget-thumb, var(--auralis-row-thumb));
+}
+
+/* Samsung One UI / Nothing OS Free-Form Grid Canvas & Handles */
+.auralis-edit-canvas {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px;
+  border-radius: 1.75rem;
+}
+
+.react-grid-layout {
+  position: relative;
+  transition: height 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.react-grid-item.cssTransforms {
+  transition-property: transform, width, height;
+  transition-duration: 240ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.react-grid-item.resizing,
+.react-grid-item.react-draggable-dragging {
+  transition: none !important;
+  z-index: 40;
+  will-change: transform, width, height;
+}
+
+.react-grid-item.react-grid-placeholder {
+  background: rgba(56, 189, 248, 0.14) !important;
+  border: 1.5px dashed rgba(56, 189, 248, 0.72) !important;
+  border-radius: 1.75rem !important;
+  opacity: 1 !important;
+  box-shadow: 0 0 28px rgba(56, 189, 248, 0.2);
+  transition: all 150ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* Crisp Nothing / One UI 28px+ touch-friendly resize handles */
+.auralis-grid-editing .react-resizable-handle {
+  z-index: 30;
+  background-image: none !important;
+  touch-action: none;
+}
+
+.auralis-grid-editing .react-resizable-handle-se {
+  width: 30px !important;
+  height: 30px !important;
+  right: 2px !important;
+  bottom: 2px !important;
+  cursor: nwse-resize;
+}
+
+.auralis-grid-editing .react-resizable-handle-se::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 11px;
+  height: 11px;
+  border-right: 2.5px solid rgba(255, 255, 255, 0.85);
+  border-bottom: 2.5px solid rgba(255, 255, 255, 0.85);
+  border-bottom-right-radius: 4px;
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.65));
+}
+
+.auralis-grid-editing .react-resizable-handle-e {
+  width: 28px !important;
+  height: 44px !important;
+  right: -4px !important;
+  top: 50% !important;
+  margin-top: -22px !important;
+  cursor: ew-resize;
+}
+
+.auralis-grid-editing .react-resizable-handle-e::after {
+  content: '';
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 22px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+}
+
+.auralis-grid-editing .react-resizable-handle-s {
+  width: 44px !important;
+  height: 28px !important;
+  bottom: -4px !important;
+  left: 50% !important;
+  margin-left: -22px !important;
+  cursor: ns-resize;
+}
+
+.auralis-grid-editing .react-resizable-handle-s::after {
+  content: '';
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
 }

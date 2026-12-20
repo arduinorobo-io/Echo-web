@@ -519,6 +519,53 @@ ALTER TABLE public.playback_sessions
 CREATE INDEX IF NOT EXISTS idx_playback_sessions_user_updated
   ON public.playback_sessions (user_id, updated_at DESC);
 
+CREATE TABLE IF NOT EXISTS public.song_notes (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL,
+  track_title TEXT NOT NULL,
+  artist TEXT NOT NULL,
+  note_text TEXT NOT NULL,
+  timestamp_sec INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_song_notes_user_video
+  ON public.song_notes (user_id, video_id);
+
+GRANT ALL ON TABLE public.song_notes TO authenticated, service_role;
+
+CREATE TABLE IF NOT EXISTS public.lyric_highlights (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL,
+  track_title TEXT NOT NULL,
+  artist TEXT NOT NULL,
+  thumbnail TEXT,
+  lyric_line TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_lyric_highlights_user_created
+  ON public.lyric_highlights (user_id, created_at DESC);
+
+GRANT ALL ON TABLE public.lyric_highlights TO authenticated, service_role;
+
+CREATE TABLE IF NOT EXISTS public.snoozed_items (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  item_type TEXT NOT NULL CHECK (item_type IN ('song', 'artist')),
+  item_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  snoozed_until TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_snoozed_items_user_until
+  ON public.snoozed_items (user_id, snoozed_until);
+
+GRANT ALL ON TABLE public.snoozed_items TO authenticated, service_role;
+
 
 -- ============================================================================
 -- 3. FREE-TIER KEEP-ALIVE TABLE (pinged via Render /health every 6 hours)
@@ -645,7 +692,10 @@ DECLARE
     'user_integrations',
     'beta_feedback',
     'user_sessions',
-    'playback_sessions'
+    'playback_sessions',
+    'song_notes',
+    'lyric_highlights',
+    'snoozed_items'
   ];
 BEGIN
   FOREACH user_table IN ARRAY user_tables LOOP

@@ -227,7 +227,109 @@ CREATE POLICY playlist_song_map_collaborator_insert
     )
   );
 
--- 5. Keep-Alive Table for Free-Tier Supabase Health Pings
+-- 5. Song Memory Notes, Lyric Highlights Vault & 30-Day Snoozed Items
+CREATE TABLE IF NOT EXISTS public.song_notes (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL,
+  track_title TEXT NOT NULL,
+  artist TEXT NOT NULL,
+  note_text TEXT NOT NULL,
+  timestamp_sec INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_song_notes_user_video
+  ON public.song_notes (user_id, video_id);
+
+ALTER TABLE public.song_notes ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS song_notes_owner_all ON public.song_notes;
+CREATE POLICY song_notes_owner_all
+  ON public.song_notes
+  FOR ALL
+  TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS song_notes_service_role_all ON public.song_notes;
+CREATE POLICY song_notes_service_role_all
+  ON public.song_notes
+  FOR ALL
+  TO service_role
+  USING (true)
+  WITH CHECK (true);
+
+GRANT ALL ON TABLE public.song_notes TO authenticated, service_role;
+
+CREATE TABLE IF NOT EXISTS public.lyric_highlights (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL,
+  track_title TEXT NOT NULL,
+  artist TEXT NOT NULL,
+  thumbnail TEXT,
+  lyric_line TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_lyric_highlights_user_created
+  ON public.lyric_highlights (user_id, created_at DESC);
+
+ALTER TABLE public.lyric_highlights ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS lyric_highlights_owner_all ON public.lyric_highlights;
+CREATE POLICY lyric_highlights_owner_all
+  ON public.lyric_highlights
+  FOR ALL
+  TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS lyric_highlights_service_role_all ON public.lyric_highlights;
+CREATE POLICY lyric_highlights_service_role_all
+  ON public.lyric_highlights
+  FOR ALL
+  TO service_role
+  USING (true)
+  WITH CHECK (true);
+
+GRANT ALL ON TABLE public.lyric_highlights TO authenticated, service_role;
+
+CREATE TABLE IF NOT EXISTS public.snoozed_items (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  item_type TEXT NOT NULL CHECK (item_type IN ('song', 'artist')),
+  item_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  snoozed_until TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_snoozed_items_user_until
+  ON public.snoozed_items (user_id, snoozed_until);
+
+ALTER TABLE public.snoozed_items ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS snoozed_items_owner_all ON public.snoozed_items;
+CREATE POLICY snoozed_items_owner_all
+  ON public.snoozed_items
+  FOR ALL
+  TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS snoozed_items_service_role_all ON public.snoozed_items;
+CREATE POLICY snoozed_items_service_role_all
+  ON public.snoozed_items
+  FOR ALL
+  TO service_role
+  USING (true)
+  WITH CHECK (true);
+
+GRANT ALL ON TABLE public.snoozed_items TO authenticated, service_role;
+
+-- 6. Keep-Alive Table for Free-Tier Supabase Health Pings
 CREATE TABLE IF NOT EXISTS public.keep_alive (
   id INTEGER PRIMARY KEY,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

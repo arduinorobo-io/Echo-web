@@ -4,6 +4,7 @@ import type {
   AdminOverview,
   AdminUserDetail,
   AdminUserSummary,
+  AiClueSearchResponse,
   AlbumPage,
   ArtistPage,
   BetaFeedbackRow,
@@ -136,6 +137,13 @@ export const api = {
   searchSummary(q: string) {
     const qs = new URLSearchParams({ q, summary: '1' });
     return requestJson<SearchSummaryPage>(`/api/search?${qs.toString()}`);
+  },
+
+  searchByClue(clue: string) {
+    return requestJson<AiClueSearchResponse>('/api/search/clue', {
+      method: 'POST',
+      body: JSON.stringify({ clue }),
+    });
   },
 
   home(params?: { continuation?: string; browseId?: string; params?: string; refresh?: boolean }) {

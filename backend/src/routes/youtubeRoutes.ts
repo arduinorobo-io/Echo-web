@@ -96,6 +96,99 @@ export async function registerYoutubeRoutes(app: FastifyInstance): Promise<void>
     return reply.send(result);
   });
 
+  app.post<{
+    Body: { clue?: string };
+  }>('/api/search/clue', async (request, reply) => {
+    const clue = String(request.body?.clue ?? '').trim();
+    if (clue.length < 3) {
+      return reply.status(400).send({
+        error: 'Enter at least 3 characters describing lyrics, artist, scene, or vibe.',
+      });
+    }
+
+    const cacheKey = `clue:${clue.toLowerCase()}`;
+    const cached = searchRouteCache.get(cacheKey) as
+      | {
+          clue: string;
+          results: Array<{ song: unknown; reason: string }>;
+        }
+      | undefined;
+    if (cached) {
+      return reply.send({ ...cached, cached: true });
+    }
+
+    interface ClueAiResponse {
+      matches?: Array<{
+        title?: string;
+        artist?: string;
+        reason?: string;
+      }>;
+    }
+
+    try {
+      const { generateGeminiJson } = await import('../ai/geminiClient.js');
+      const parsed = await generateGeminiJson<ClueAiResponse>({
+        systemInstruction: [
+          'You are an expert music detective specializing in Global, English, Hindi/Bollywood, Punjabi, Sufi, and Indie music.',
+          'Given a user clue (fragment/misheard lyrics, music video scene, movie context, artist description, or mood vibe), identify up to 5 real released songs that best match.',
+          'Respond strictly in JSON: {"matches":[{"title":"Song Title","artist":"Primary Artist","reason":"Short 1-sentence reason <= 18 words"}]}',
+          'Do not invent fake songs. Rank the strongest match first.',
+        ].join(' '),
+        userPrompt: `Clue: ${clue}`,
+      });
+
+      const candidates = (parsed?.matches ?? [])
+        .map((m) => ({
+          title: String(m?.title ?? '').trim(),
+          artist: String(m?.artist ?? '').trim(),
+          reason: String(m?.reason ?? 'Matches your clue').trim(),
+        }))
+        .filter((m) => m.title.length > 0)
+        .slice(0, 5);
+
+      if (candidates.length === 0) {
+        return reply.send({ clue, results: [], cached: false });
+      }
+
+      const settled = await Promise.allSettled(
+        candidates.map(async (candidate) => {
+          const query = `${candidate.title} ${candidate.artist}`.trim();
+          const songRes = await youtube.search(query, SearchFilter.SONG);
+          const matchedSong = (songRes.items ?? []).find((item) => item.type === 'song');
+          if (matchedSong) {
+            return { song: matchedSong, reason: candidate.reason };
+          }
+          const anyRes = await youtube.search(query, undefined);
+          const fallbackSong = (anyRes.items ?? []).find((item) => item.type === 'song');
+          if (fallbackSong) {
+            return { song: fallbackSong, reason: candidate.reason };
+          }
+          return null;
+        }),
+      );
+
+      const seenIds = new Set<string>();
+      const results: Array<{ song: { id: string }; reason: string }> = [];
+      for (const outcome of settled) {
+        if (outcome.status !== 'fulfilled' || !outcome.value) continue;
+        const song = outcome.value.song as { id?: string };
+        if (!song?.id || seenIds.has(song.id)) continue;
+        seenIds.add(song.id);
+        results.push({ song: song as { id: string }, reason: outcome.value.reason });
+      }
+
+      const payload = { clue, results };
+      if (results.length > 0) {
+        searchRouteCache.set(cacheKey, payload, CACHE_TTL_10_MIN);
+      }
+      return reply.send({ ...payload, cached: false });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to run AI clue search';
+      const status = msg.includes('GEMINI_API_KEY') ? 503 : 500;
+      return reply.status(status).send({ error: msg });
+    }
+  });
+
   app.get<{
     Querystring: {
       continuation?: string;

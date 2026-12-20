@@ -1,6 +1,13 @@
 'use client';
 
 import {
+  Clock as VaultSnoozeIcon,
+  StickyNote as VaultNoteIcon,
+  UserX as VaultArtistSnoozeIcon,
+} from 'lucide-react';
+import { usePersonalVaultStore } from '@/store/usePersonalVaultStore';
+
+import {
   CheckCircle2,
   Download,
   Heart,
@@ -229,6 +236,66 @@ export function SongActionMenu({
 
       <button
         type="button"
+        onClick={() => {
+          setOpen(false);
+          useUiStore.getState().openSongNoteModal(track);
+        }}
+        className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/90 transition hover:bg-white/10"
+      >
+        <VaultNoteIcon size={15} className="shrink-0 text-white/65" />
+        <span>Add / Edit Memory Note</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={async () => {
+          setOpen(false);
+          const vault = usePersonalVaultStore.getState();
+          await vault.snoozeItem({
+            itemType: 'song',
+            itemKey: track.id,
+            label: track.title,
+          });
+          useUiStore.getState().showToast(`Snoozed "${track.title}" for 30 days`);
+          const ps = usePlayerStore.getState();
+          if (ps.currentTrack?.id === track.id) {
+            void ps.nextTrack();
+          }
+        }}
+        className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/90 transition hover:bg-white/10"
+      >
+        <VaultSnoozeIcon size={15} className="shrink-0 text-white/65" />
+        <span>Snooze Song (30 days)</span>
+      </button>
+
+      {formatArtists(track.artists) !== 'Unknown Artist' && (
+        <button
+          type="button"
+          onClick={async () => {
+            setOpen(false);
+            const primaryArtist =
+              track.artists?.find((a) => a.name?.trim())?.name.trim() ||
+              formatArtists(track.artists);
+            await usePersonalVaultStore.getState().snoozeItem({
+              itemType: 'artist',
+              itemKey: primaryArtist,
+              label: primaryArtist,
+            });
+            useUiStore.getState().showToast(`Snoozed ${primaryArtist} for 30 days`);
+            const ps = usePlayerStore.getState();
+            if (ps.currentTrack && usePersonalVaultStore.getState().isSongSnoozed(ps.currentTrack)) {
+              void ps.nextTrack();
+            }
+          }}
+          className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/90 transition hover:bg-white/10"
+        >
+          <VaultArtistSnoozeIcon size={15} className="shrink-0 text-white/65" />
+          <span>Snooze Artist (30 days)</span>
+        </button>
+      )}
+
+      <button
+        type="button"
         onClick={() => void handleShare()}
         className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-medium text-white/90 transition hover:bg-white/10"
       >
@@ -252,7 +319,7 @@ export function SongActionMenu({
               <div className="flex h-full w-full items-end bg-black/60 backdrop-blur-sm">
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="w-full rounded-t-3xl border-t border-white/15 bg-[#12131c]/96 p-5 pb-8 shadow-2xl backdrop-blur-2xl"
+                  className="max-h-[82vh] w-full overflow-y-auto rounded-t-3xl border-t border-white/15 bg-[#12131c]/96 p-5 pb-8 shadow-2xl backdrop-blur-2xl"
                 >
                   <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20" />
                   <div className="mb-4 flex items-center gap-3 border-b border-white/10 pb-3.5">
@@ -277,7 +344,7 @@ export function SongActionMenu({
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={{ top: coords.top, left: coords.left }}
-                className="fixed w-[228px] rounded-2xl border border-white/15 bg-[#14151f]/95 p-1.5 shadow-2xl backdrop-blur-2xl"
+                className="fixed max-h-[75vh] w-[236px] overflow-y-auto rounded-2xl border border-white/15 bg-[#14151f]/95 p-1.5 shadow-2xl backdrop-blur-2xl"
               >
                 {menuActions}
               </div>

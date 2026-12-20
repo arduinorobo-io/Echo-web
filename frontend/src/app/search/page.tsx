@@ -1,5 +1,9 @@
 'use client';
 
+import { Sparkles as ClueSparklesIcon } from 'lucide-react';
+import { useState as useSearchModeState } from 'react';
+import { AiClueSearchPanel } from '@/components/AiClueSearchPanel';
+
 import { Search as SearchIcon, Trash2 } from 'lucide-react';
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -215,9 +219,43 @@ function SearchContent() {
 }
 
 export default function SearchPage() {
+  const [searchMode, setSearchMode] = useSearchModeState<'catalog' | 'clue'>('catalog');
+
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-white/50">Loading search...</div>}>
-      <SearchContent />
-    </Suspense>
+    <div className="mx-auto max-w-5xl space-y-6 pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.05] p-1 backdrop-blur-xl">
+          <button
+            type="button"
+            onClick={() => setSearchMode('catalog')}
+            className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+              searchMode === 'catalog' ? 'bg-white text-black' : 'text-white/65 hover:text-white'
+            }`}
+          >
+            Standard Search
+          </button>
+          <button
+            type="button"
+            onClick={() => setSearchMode('clue')}
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+              searchMode === 'clue'
+                ? 'bg-gradient-to-r from-sky-400 to-fuchsia-400 text-black shadow'
+                : 'text-white/75 hover:text-white'
+            }`}
+          >
+            <ClueSparklesIcon size={13} />
+            <span>Vibe / Clue Search</span>
+          </button>
+        </div>
+      </div>
+
+      {searchMode === 'clue' ? (
+        <AiClueSearchPanel />
+      ) : (
+        <Suspense fallback={<div className="p-8 text-sm text-white/50">Loading search...</div>}>
+          <SearchContent />
+        </Suspense>
+      )}
+    </div>
   );
 }

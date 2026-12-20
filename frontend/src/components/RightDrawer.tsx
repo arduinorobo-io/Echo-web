@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowDown,
   ArrowUp,
+  Bookmark,
   Check,
   ChevronDown,
   GripVertical,
@@ -19,7 +20,9 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { formatArtists, type LyricsTranslationResult, upgradeThumbnail } from '@/lib/types';
+import { usePersonalVaultStore } from '@/store/usePersonalVaultStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
+import { useUiStore } from '@/store/useUiStore';
 import { LyricCardModal } from './LyricCardModal';
 import { SongActionMenu } from './SongActionMenu';
 import { ActiveWaveBars } from './SongRow';
@@ -43,6 +46,10 @@ export function RightDrawer() {
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
   const clearQueue = usePlayerStore((s) => s.clearQueue);
   const reorderQueue = usePlayerStore((s) => s.reorderQueue);
+
+  const highlights = usePersonalVaultStore((s) => s.highlights);
+  const toggleHighlight = usePersonalVaultStore((s) => s.toggleHighlight);
+  const showToast = useUiStore((s) => s.showToast);
 
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
@@ -355,58 +362,97 @@ export function RightDrawer() {
                     const isSelected = selectedIndices.includes(idx);
                     const translatedLine =
                       activeTranslation?.translatedLines?.[idx] ?? '';
+                    const cleanOriginal = line.text.trim();
+                    const isBookmarked =
+                      cleanOriginal.length > 0 &&
+                      highlights.some(
+                        (h) =>
+                          h.video_id === currentTrack.id &&
+                          h.lyric_line.trim().toLowerCase() === cleanOriginal.toLowerCase(),
+                      );
                     return (
-                      <button
-                        key={`${line.timeMs}-${idx}`}
-                        ref={isActive && !cardSelectMode ? activeLineRef : undefined}
-                        type="button"
-                        onClick={() =>
-                          cardSelectMode
-                            ? toggleLineSelection(idx)
-                            : seekTo(line.timeMs / 1000)
-                        }
-                        className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition-all duration-300 ${
-                          isSelected
-                            ? 'bg-white/20 text-white ring-1 ring-white/40'
-                            : isActive
-                              ? 'bg-white/[0.07] text-lg font-semibold leading-snug text-white'
-                              : isPast
-                                ? 'text-sm font-medium text-white/35 hover:text-white/75'
-                                : 'text-sm font-medium text-white/60 hover:text-white/95'
-                        }`}
-                        style={
-                          isActive && !cardSelectMode
-                            ? {
-                                textShadow: `0 0 22px ${accentColor}88`,
-                                borderLeft: `2px solid ${accentColor}`,
-                              }
-                            : undefined
-                        }
-                      >
-                        {cardSelectMode && (
-                          <span
-                            className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                              isSelected
-                                ? 'border-white bg-white text-black'
-                                : 'border-white/30'
-                            }`}
-                          >
-                            {isSelected && <Check size={11} />}
-                          </span>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div>
-                            {targetLang !== 'Original' && translatedLine
-                              ? translatedLine
-                              : line.text || '• • •'}
-                          </div>
-                          {targetLang !== 'Original' && translatedLine && line.text && (
-                            <div className="mt-0.5 text-[11px] font-normal text-white/40">
-                              {line.text}
-                            </div>
+                      <div key={`${line.timeMs}-${idx}`} className="group flex items-start gap-1">
+                        <button
+                          ref={isActive && !cardSelectMode ? activeLineRef : undefined}
+                          type="button"
+                          onClick={() =>
+                            cardSelectMode
+                              ? toggleLineSelection(idx)
+                              : seekTo(line.timeMs / 1000)
+                          }
+                          className={`flex min-w-0 flex-1 items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition-all duration-300 ${
+                            isSelected
+                              ? 'bg-white/20 text-white ring-1 ring-white/40'
+                              : isActive
+                                ? 'bg-white/[0.07] text-lg font-semibold leading-snug text-white'
+                                : isPast
+                                  ? 'text-sm font-medium text-white/35 hover:text-white/75'
+                                  : 'text-sm font-medium text-white/60 hover:text-white/95'
+                          }`}
+                          style={
+                            isActive && !cardSelectMode
+                              ? {
+                                  textShadow: `0 0 22px ${accentColor}88`,
+                                  borderLeft: `2px solid ${accentColor}`,
+                                }
+                              : undefined
+                          }
+                        >
+                          {cardSelectMode && (
+                            <span
+                              className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                isSelected
+                                  ? 'border-white bg-white text-black'
+                                  : 'border-white/30'
+                              }`}
+                            >
+                              {isSelected && <Check size={11} />}
+                            </span>
                           )}
-                        </div>
-                      </button>
+                          <div className="min-w-0 flex-1">
+                            <div>
+                              {targetLang !== 'Original' && translatedLine
+                                ? translatedLine
+                                : line.text || '• • •'}
+                            </div>
+                            {targetLang !== 'Original' && translatedLine && line.text && (
+                              <div className="mt-0.5 text-[11px] font-normal text-white/40">
+                                {line.text}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                        {!cardSelectMode && cleanOriginal.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const status = await toggleHighlight({
+                                videoId: currentTrack.id,
+                                trackTitle: currentTrack.title,
+                                artist: formatArtists(currentTrack.artists),
+                                thumbnail: currentTrack.thumbnail,
+                                lyricLine: cleanOriginal,
+                              });
+                              showToast(
+                                status === 'added'
+                                  ? 'Saved line to Lyric Vault'
+                                  : 'Removed from Lyric Vault',
+                                status === 'added' ? 'success' : 'default',
+                              );
+                            }}
+                            title={isBookmarked ? 'Remove from Lyric Vault' : 'Save line to Lyric Vault'}
+                            aria-label={isBookmarked ? 'Remove from Lyric Vault' : 'Save line to Lyric Vault'}
+                            className={`mt-1.5 shrink-0 rounded-lg p-1.5 transition ${
+                              isBookmarked
+                                ? 'opacity-100 hover:bg-white/10'
+                                : 'text-white/45 opacity-60 hover:bg-white/10 hover:text-white md:opacity-0 md:group-hover:opacity-100'
+                            }`}
+                            style={isBookmarked ? { color: accentColor } : undefined}
+                          >
+                            <Bookmark size={13} fill={isBookmarked ? 'currentColor' : 'none'} />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -426,6 +472,8 @@ export function RightDrawer() {
                       .split(/\r?\n/)
                       .map((line, idx) => {
                         const isSelected = selectedIndices.includes(idx);
+                        const originalPlainLines = (lyrics.plainLyrics ?? '').split(/\r?\n/);
+                        const rawOriginalLine = (originalPlainLines[idx] ?? line).trim();
                         if (cardSelectMode && line.trim()) {
                           return (
                             <button
@@ -451,10 +499,57 @@ export function RightDrawer() {
                             </button>
                           );
                         }
+                        if (!line.trim()) {
+                          return <div key={idx} className="h-2.5" />;
+                        }
+                        const isBookmarked =
+                          rawOriginalLine.length > 0 &&
+                          highlights.some(
+                            (h) =>
+                              h.video_id === currentTrack.id &&
+                              h.lyric_line.trim().toLowerCase() === rawOriginalLine.toLowerCase(),
+                          );
                         return (
-                          <p key={idx} className={line.trim() ? 'min-h-[1.2em]' : 'h-2.5'}>
-                            {line}
-                          </p>
+                          <div
+                            key={idx}
+                            className="group flex items-start justify-between gap-2 rounded-xl px-1.5 py-0.5 hover:bg-white/[0.04]"
+                          >
+                            <p className="min-w-0 flex-1">{line}</p>
+                            {rawOriginalLine.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const status = await toggleHighlight({
+                                    videoId: currentTrack.id,
+                                    trackTitle: currentTrack.title,
+                                    artist: formatArtists(currentTrack.artists),
+                                    thumbnail: currentTrack.thumbnail,
+                                    lyricLine: rawOriginalLine,
+                                  });
+                                  showToast(
+                                    status === 'added'
+                                      ? 'Saved line to Lyric Vault'
+                                      : 'Removed from Lyric Vault',
+                                    status === 'added' ? 'success' : 'default',
+                                  );
+                                }}
+                                title={
+                                  isBookmarked ? 'Remove from Lyric Vault' : 'Save line to Lyric Vault'
+                                }
+                                aria-label={
+                                  isBookmarked ? 'Remove from Lyric Vault' : 'Save line to Lyric Vault'
+                                }
+                                className={`mt-0.5 shrink-0 rounded-lg p-1 transition ${
+                                  isBookmarked
+                                    ? 'opacity-100 hover:bg-white/10'
+                                    : 'text-white/45 opacity-60 hover:bg-white/10 hover:text-white md:opacity-0 md:group-hover:opacity-100'
+                                }`}
+                                style={isBookmarked ? { color: accentColor } : undefined}
+                              >
+                                <Bookmark size={12} fill={isBookmarked ? 'currentColor' : 'none'} />
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
                   </div>

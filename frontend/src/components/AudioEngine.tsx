@@ -13,6 +13,7 @@ import {
   registerSeekHandler,
   usePlayerStore,
 } from '@/store/usePlayerStore';
+import { usePomodoroStore } from '@/store/usePomodoroStore';
 import { useUiStore } from '@/store/useUiStore';
 
 declare global {
@@ -67,6 +68,9 @@ export function AudioEngine() {
   const dataArrayRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const lastSponsorSkipRef = useRef<number>(-1);
   const lastTickTimeRef = useRef<number>(performance.now());
+  const rampRafRef = useRef<number | null>(null);
+  const rampActiveRef = useRef(false);
+  const lastRampedTrackIdRef = useRef<string | null>(null);
 
   const [videoStageRect, setVideoStageRect] = useState<{
     top: number;
@@ -87,6 +91,8 @@ export function AudioEngine() {
   const isFullscreen = usePlayerStore((s) => s.isFullscreen);
   const cinemaViewMode = usePlayerStore((s) => s.cinemaViewMode);
   const sleepTimerPreset = usePlayerStore((s) => s.sleepTimerPreset);
+  const softVolumeRamp = usePlayerStore((s) => s.softVolumeRamp);
+  const pomodoroRunning = usePomodoroStore((s) => s.running);
 
   const setTime = usePlayerStore((s) => s.setTime);
   const setDuration = usePlayerStore((s) => s.setDuration);
@@ -408,6 +414,68 @@ export function AudioEngine() {
     return () => window.clearInterval(id);
   }, [sleepTimerPreset]);
 
+  // Pomodoro Radio ticker (1s)
+  useEffect(() => {
+    if (!pomodoroRunning) return;
+    const id = window.setInterval(() => {
+      usePomodoroStore.getState().tick();
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [pomodoroRunning]);
+
+  // Soft Volume Ramp (1200ms fade-in from 15% to target volume on new track start)
+  const cancelVolumeRamp = () => {
+    rampActiveRef.current = false;
+    if (rampRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(rampRafRef.current);
+      rampRafRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!currentTrack?.id || !isPlaying) return;
+    if (lastRampedTrackIdRef.current === currentTrack.id) return;
+    lastRampedTrackIdRef.current = currentTrack.id;
+
+    const st = usePlayerStore.getState();
+    if (!softVolumeRamp || st.muted || st.volume <= 0.16) return;
+
+    cancelVolumeRamp();
+    rampActiveRef.current = true;
+    const startVol = st.volume * 0.15;
+    const endVol = st.volume;
+    const startAt = performance.now();
+    const durationMs = 1200;
+
+    const applyVol = (v: number) => {
+      if (audioRef.current) {
+        audioRef.current.volume = v;
+      }
+      if (ytPlayerRef.current && ytPlayerReadyRef.current) {
+        ytPlayerRef.current.setVolume(Math.round(v * 100));
+      }
+    };
+
+    applyVol(startVol);
+
+    const step = (now: number) => {
+      if (!rampActiveRef.current) return;
+      const p = Math.min(1, Math.max(0, (now - startAt) / durationMs));
+      const eased = 1 - Math.pow(1 - p, 2);
+      const v = startVol + (endVol - startVol) * eased;
+      applyVol(v);
+      if (p < 1) {
+        rampRafRef.current = window.requestAnimationFrame(step);
+      } else {
+        rampActiveRef.current = false;
+        rampRafRef.current = null;
+      }
+    };
+
+    rampRafRef.current = window.requestAnimationFrame(step);
+    return () => cancelVolumeRamp();
+  }, [currentTrack?.id, isPlaying, softVolumeRamp]);
+
   // Cross-device playback handoff session sync (every 15s while playing + on pause)
   useEffect(() => {
     if (!user || !currentTrack) return;
@@ -514,6 +582,8 @@ export function AudioEngine() {
   }, [isPlaying, streamMode, streamUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    // Cancel any active 1.2s fade-in ramp immediately if the user adjusts volume or mutes
+    cancelVolumeRamp();
     if (audioRef.current) {
       audioRef.current.volume = muted ? 0 : volume;
       audioRef.current.muted = muted;

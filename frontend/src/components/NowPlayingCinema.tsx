@@ -3,6 +3,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
+  EyeOff,
   Film,
   ListMusic,
   Mic2,
@@ -13,6 +14,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  StickyNote,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -21,7 +23,9 @@ import { formatArtists, formatDuration, upgradeThumbnail } from '@/lib/types';
 import { useDashboardStore } from '@/store/useDashboardStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { isValidYoutubeVideoId, usePlayerStore, type PlaybackRate } from '@/store/usePlayerStore';
+import { useUiStore } from '@/store/useUiStore';
 import { AmbientMeshLayer } from './AmbientMeshLayer';
+import { AmbientMixerControl } from './AmbientMixerControl';
 import { HeartBurstButton } from './HeartBurstButton';
 import { MoodPill } from './MoodPill';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
@@ -39,6 +43,7 @@ export function NowPlayingCinema() {
   const streamMode = usePlayerStore((s) => s.streamMode);
   const cinemaViewMode = usePlayerStore((s) => s.cinemaViewMode);
   const setCinemaViewMode = usePlayerStore((s) => s.setCinemaViewMode);
+  const setGestureModeOpen = usePlayerStore((s) => s.setGestureModeOpen);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const isLoading = usePlayerStore((s) => s.isLoading);
   const duration = usePlayerStore((s) => s.duration);
@@ -228,7 +233,17 @@ export function NowPlayingCinema() {
               <div className="hidden sm:block">
                 <MoodPill />
               </div>
+              <AmbientMixerControl size={15} />
               <SleepTimerControl size={15} />
+              <button
+                type="button"
+                onClick={() => setGestureModeOpen(true)}
+                title="Eyes-Free Gesture Mode"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white/85 backdrop-blur-xl transition hover:bg-white/[0.12]"
+              >
+                <EyeOff size={14} />
+                <span className="hidden sm:inline">Gesture</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setMobileShowLyrics((v) => !v)}
@@ -251,6 +266,15 @@ export function NowPlayingCinema() {
               >
                 <ListMusic size={14} />
                 <span>Queue</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => useUiStore.getState().openSongNoteModal(currentTrack)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white/80 backdrop-blur-xl transition hover:bg-white/[0.12]"
+                title="Add / Edit Song Memory Note"
+              >
+                <StickyNote size={14} />
+                <span className="hidden sm:inline">Note</span>
               </button>
               <SongActionMenu track={currentTrack} size={17} />
             </div>

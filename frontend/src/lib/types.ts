@@ -413,6 +413,17 @@ export interface AdminActivityEvent {
   timestamp: string;
 }
 
+export interface AiClueSearchItem {
+  song: SongItem;
+  reason: string;
+}
+
+export interface AiClueSearchResponse {
+  clue: string;
+  results: AiClueSearchItem[];
+  cached?: boolean;
+}
+
 export type MoodType =
   | 'romantic'
   | 'sad'

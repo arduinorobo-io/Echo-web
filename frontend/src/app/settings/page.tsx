@@ -1,5 +1,7 @@
 'use client';
 
+import { CircadianAndSnoozeSettings } from '@/components/SnoozedItemsSection';
+
 import {
   Download,
   ExternalLink,
@@ -39,6 +41,8 @@ export default function SettingsPage() {
   const setAnimationIntensity = usePlayerStore((s) => s.setAnimationIntensity);
   const sponsorBlockEnabled = usePlayerStore((s) => s.sponsorBlockEnabled);
   const setSponsorBlockEnabled = usePlayerStore((s) => s.setSponsorBlockEnabled);
+  const softVolumeRamp = usePlayerStore((s) => s.softVolumeRamp);
+  const setSoftVolumeRamp = usePlayerStore((s) => s.setSoftVolumeRamp);
 
   const introEnabled = useDashboardStore((s) => s.introEnabled);
   const setIntroEnabled = useDashboardStore((s) => s.setIntroEnabled);
@@ -220,6 +224,31 @@ export default function SettingsPage() {
               />
             </button>
           </div>
+          <div className="flex items-center justify-between py-3.5">
+            <div>
+              <div className="text-sm font-medium text-white">Soft Volume Ramp</div>
+              <div className="text-xs text-white/50">
+                Gently fade tracks in from 15% to target volume over 1.2s on start &amp; skip
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSoftVolumeRamp(!softVolumeRamp);
+                flashSaved();
+              }}
+              aria-label="Toggle Soft Volume Ramp"
+              className={`h-6 w-11 rounded-full p-0.5 transition ${
+                softVolumeRamp ? 'bg-emerald-400' : 'bg-white/20'
+              }`}
+            >
+              <span
+                className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                  softVolumeRamp ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
           {[
             {
               key: 'hide_explicit' as const,
@@ -349,6 +378,9 @@ export default function SettingsPage() {
           </div>
         </div>
       </section>
+
+      {/* Circadian Auto-Mood & 30-Day Snoozed Items */}
+      <CircadianAndSnoozeSettings onSaved={flashSaved} />
 
       {/* About & Developer */}
       <section className="space-y-3 rounded-[1.75rem] border border-white/12 bg-white/[0.045] p-6 backdrop-blur-2xl">

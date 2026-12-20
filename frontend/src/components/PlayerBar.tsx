@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  EyeOff,
   ListMusic,
   Maximize2,
   Mic2,
@@ -20,10 +21,12 @@ import { useDashboardStore } from '@/store/useDashboardStore';
 import { createJamRoomId, useJamStore } from '@/store/useJamStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
+import { AmbientMixerControl } from './AmbientMixerControl';
 import { HeartBurstButton } from './HeartBurstButton';
 import { MoodPill } from './MoodPill';
 import { OfflineDownloadButton } from './OfflineDownloadButton';
 import { OneUiWaveSlider } from './OneUiWaveSlider';
+import { PomodoroControl } from './PomodoroControl';
 import { RepeatToggleButton } from './RepeatButton';
 import { SleepTimerControl } from './SleepTimerControl';
 import { SongActionMenu } from './SongActionMenu';
@@ -55,6 +58,7 @@ export function PlayerBar() {
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
   const toggleRightDrawer = usePlayerStore((s) => s.toggleRightDrawer);
   const setFullscreen = usePlayerStore((s) => s.setFullscreen);
+  const setGestureModeOpen = usePlayerStore((s) => s.setGestureModeOpen);
 
   const likedIds = useLibraryStore((s) => s.likedIds);
   const toggleLike = useLibraryStore((s) => s.toggleLike);
@@ -202,10 +206,24 @@ export function PlayerBar() {
           </div>
         </div>
 
-        {/* Right: Mood Pill, Sleep Timer, Volume, Drawers, Cinema */}
-        <div className="flex w-[28%] items-center justify-end gap-1.5">
+        {/* Right: Mood Pill, Ambient Mixer, Pomodoro, Sleep Timer, Volume, Drawers, Cinema */}
+        <div className="flex w-[32%] items-center justify-end gap-1">
           <MoodPill compact />
+          <AmbientMixerControl size={15} />
+          <div className="hidden xl:block">
+            <PomodoroControl compact />
+          </div>
           <SleepTimerControl size={15} />
+
+          <button
+            type="button"
+            onClick={() => setGestureModeOpen(true)}
+            disabled={!currentTrack}
+            title="Eyes-Free Gesture Mode"
+            className="hidden rounded-full p-2 text-white/55 transition hover:bg-white/10 hover:text-white disabled:opacity-35 xl:inline-flex"
+          >
+            <EyeOff size={15} />
+          </button>
 
           <button
             type="button"

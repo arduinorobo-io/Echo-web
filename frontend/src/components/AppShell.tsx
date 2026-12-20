@@ -12,6 +12,7 @@ import {
   Library,
   LogOut,
   MessageSquarePlus,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Pause,
@@ -24,6 +25,7 @@ import {
   SlidersHorizontal,
   User,
   Wand2,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -35,12 +37,14 @@ import {
   DEVELOPER_NAME,
 } from '@/config/brand';
 import { api } from '@/lib/api';
+import { getCircadianTheme } from '@/lib/circadian';
 import { formatArtists, upgradeThumbnail } from '@/lib/types';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDashboardStore } from '@/store/useDashboardStore';
 import { useFeedCacheStore } from '@/store/useFeedCacheStore';
 import { useLibraryStore } from '@/store/useLibraryStore';
 import { useOfflineStore } from '@/store/useOfflineStore';
+import { usePersonalVaultStore } from '@/store/usePersonalVaultStore';
 import { usePlayerStore } from '@/store/usePlayerStore';
 import { usePwaStore } from '@/store/usePwaStore';
 import { AmbientMeshLayer } from './AmbientMeshLayer';
@@ -49,15 +53,18 @@ import { AudioEngine } from './AudioEngine';
 import { AuralisIntroSplash } from './AuralisIntroSplash';
 import { BrandLogo } from './BrandLogo';
 import { DashboardThemeSync } from './DashboardThemeSync';
+import { EyesFreeGestureOverlay } from './EyesFreeGestureOverlay';
 import { HandoffBanner } from './HandoffBanner';
 import { HeartBurstButton } from './HeartBurstButton';
 import { AuthModal, CommandPaletteModal, FeedbackModal, KeyboardShortcutsModal } from './Modals';
 import { MoodPill } from './MoodPill';
 import { NowPlayingCinema } from './NowPlayingCinema';
 import { PlayerBar } from './PlayerBar';
+import { PomodoroControl } from './PomodoroControl';
 import { RepeatToggleButton } from './RepeatButton';
 import { RightDrawer } from './RightDrawer';
 import { SongActionMenu } from './SongActionMenu';
+import { SongMemoryPill, SongNoteModal } from './SongNoteModal';
 import { PlaylistPickerModal, ToastViewport } from './ToastViewport';
 
 const MOBILE_NAV_ITEMS = [
@@ -105,6 +112,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const sidebarCollapsed = usePlayerStore((s) => s.sidebarCollapsed);
   const setSidebarCollapsed = usePlayerStore((s) => s.setSidebarCollapsed);
   useDashboardStore((s) => s.moodTheme); // Re-evaluate accentColor immediately on theme change
+  const circadianMoodEnabled = useDashboardStore((s) => s.circadianMoodEnabled);
+  const manualThemeTouched = useDashboardStore((s) => s.manualThemeTouched);
+  const moodTheme = useDashboardStore((s) => s.moodTheme);
+  const circadianPillDismissed = useDashboardStore((s) => s.circadianPillDismissed);
+  const dismissCircadianPill = useDashboardStore((s) => s.dismissCircadianPill);
+  const setActiveMoodChip = useDashboardStore((s) => s.setActiveMoodChip);
+  const moodOverride = usePlayerStore((s) => s.moodOverride);
+  const hasManualMoodOverride = usePlayerStore((s) => s.hasManualMoodOverride);
+  const setMoodOverride = usePlayerStore((s) => s.setMoodOverride);
   const tabSize = useDashboardStore((s) => s.tabSize);
   const iconScale = useDashboardStore((s) => s.iconScale);
   const editMode = useDashboardStore((s) => s.editMode);
@@ -131,6 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     useFeedCacheStore.getState().hydrateFromStorage();
     useDashboardStore.getState().hydrateFromStorage();
     usePlayerStore.getState().hydratePreferences();
+    usePersonalVaultStore.getState().hydrate();
     const unsubAuth = initAuth();
     const unsubPwa = initPwa();
     void refreshOffline();
@@ -145,6 +162,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [initAuth, initPwa, refreshOffline]);
 
   useEffect(() => {
+    void usePersonalVaultStore.getState().syncWithSupabase(user?.id ?? null);
     if (user) {
       void refreshLibrary();
       // Periodic 3-minute heartbeat for live admin analytics
@@ -342,7 +360,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </kbd>
             </button>
 
-            <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-2 sm:gap-2.5">
+              <PomodoroControl compact />
               <div className="hidden sm:block">
                 <MoodPill />
               </div>
@@ -386,6 +405,48 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Page Viewport */}
           <main className="flex-1 overflow-y-auto px-4 pt-5 pb-40 sm:px-8 md:py-6">
+            {(() => {
+              const circadian =
+                circadianMoodEnabled &&
+                moodTheme === 'adaptive' &&
+                !manualThemeTouched &&
+                moodOverride === null &&
+                !hasManualMoodOverride &&
+                !circadianPillDismissed
+                  ? getCircadianTheme()
+                  : null;
+              if (!circadian || circadian.period !== 'late_night' || !circadian.pillText) {
+                return null;
+              }
+              return (
+                <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-indigo-400/20 bg-indigo-950/35 px-3.5 py-2 text-xs text-indigo-100 backdrop-blur-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoodOverride('chill');
+                      setActiveMoodChip('late_night');
+                      dismissCircadianPill();
+                      if (pathname !== '/') router.push('/');
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-white"
+                  >
+                    <Moon size={14} className="shrink-0 text-indigo-300" />
+                    <span className="truncate font-medium">{circadian.pillText}</span>
+                    <span className="hidden rounded-full bg-indigo-400/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-200 sm:inline">
+                      Play Late Night Chill
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissCircadianPill}
+                    aria-label="Dismiss late night banner"
+                    className="rounded-full p-1 text-indigo-200/70 hover:bg-white/10 hover:text-white"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              );
+            })()}
             {children}
           </main>
         </div>
@@ -505,11 +566,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Overlays */}
       <NowPlayingCinema />
+      <EyesFreeGestureOverlay />
       <HandoffBanner />
       <CommandPaletteModal />
       <KeyboardShortcutsModal />
       <AuthModal />
       <FeedbackModal />
+      <SongMemoryPill />
+      <SongNoteModal />
       <PlaylistPickerModal />
       <ToastViewport />
     </div>
