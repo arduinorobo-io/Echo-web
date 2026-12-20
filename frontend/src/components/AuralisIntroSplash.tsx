@@ -3,75 +3,94 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { INTRO_ENABLED_KEY, useDashboardStore } from '@/store/useDashboardStore';
 
-const TOTAL_DURATION_MS = 3050;
+const TOTAL_DURATION_MS = 3200;
+const SKIP_LOCKOUT_MS = 600;
+const SKIP_FADE_MS = 300;
 const BAR_COUNT = 64;
-const PARTICLE_COUNT = 42;
+const SPARK_COUNT = 50;
 
-interface AudioDustParticle {
+interface RadialSpark {
   angle: number;
   speed: number;
   size: number;
   color: string;
-  phase: number;
+  driftPhase: number;
+  startAtMs: number;
   alpha: number;
 }
 
-const PALETTE_HEX = ['#06B6D4', '#7C3AED', '#EC4899', '#38BDF8'];
+const SPARK_COLORS = ['#22D3EE', '#8B5CF6', '#F43F5E', '#67E8F9', '#C084FC'];
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
 function easeOutCubic(t: number): number {
-  return 1 - Math.pow(1 - clamp01(t), 3);
+  const x = clamp01(t);
+  return 1 - Math.pow(1 - x, 3);
 }
 
-function easeOutQuart(t: number): number {
-  return 1 - Math.pow(1 - clamp01(t), 4);
+function easeInOutCubic(t: number): number {
+  const x = clamp01(t);
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
-function easeInOutSine(t: number): number {
-  return -(Math.cos(Math.PI * clamp01(t)) - 1) / 2;
+function easeOutExpo(t: number): number {
+  const x = clamp01(t);
+  return x === 1 ? 1 : 1 - Math.pow(2, -10 * x);
 }
 
-function createParticles(): AudioDustParticle[] {
-  const list: AudioDustParticle[] = [];
-  for (let i = 0; i < PARTICLE_COUNT; i += 1) {
-    const angle = (i / PARTICLE_COUNT) * Math.PI * 2 + ((i * 7) % 13) * 0.08;
-    list.push({
+function cubicBezierExit(t: number): number {
+  // Approximates cubic-bezier(0.22, 1, 0.36, 1) cleanly on [0, 1]
+  const x = clamp01(t);
+  return 1 - Math.pow(1 - x, 3.35);
+}
+
+function bassHitCurve(elapsedMs: number, triggerMs: number): number {
+  const dt = elapsedMs - triggerMs;
+  if (dt < 0) return 0;
+  return Math.exp(-(dt / 1000) * 4.8) * (1 - Math.exp(-dt / 32));
+}
+
+function barSpectrumColor(fraction: number): string {
+  const p = ((fraction % 1) + 1) % 1;
+  // Blend Cyan (#22D3EE) -> Violet (#8B5CF6) -> Neon Rose (#F43F5E) -> Cyan
+  if (p < 0.333) {
+    const k = p / 0.333;
+    const r = Math.round(34 + (139 - 34) * k);
+    const g = Math.round(211 + (92 - 211) * k);
+    const b = Math.round(238 + (246 - 238) * k);
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+  if (p < 0.666) {
+    const k = (p - 0.333) / 0.333;
+    const r = Math.round(139 + (244 - 139) * k);
+    const g = Math.round(92 + (63 - 92) * k);
+    const b = Math.round(246 + (94 - 246) * k);
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+  const k = (p - 0.666) / 0.334;
+  const r = Math.round(244 + (34 - 244) * k);
+  const g = Math.round(63 + (211 - 63) * k);
+  const b = Math.round(94 + (238 - 94) * k);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function createSparks(): RadialSpark[] {
+  const sparks: RadialSpark[] = [];
+  for (let i = 0; i < SPARK_COUNT; i += 1) {
+    const angle = (i / SPARK_COUNT) * Math.PI * 2 + ((i * 5) % 11) * 0.09;
+    sparks.push({
       angle,
-      speed: 75 + ((i * 37) % 145),
-      size: 1.2 + ((i * 19) % 24) / 10,
-      color: PALETTE_HEX[i % PALETTE_HEX.length],
-      phase: (i * 1.37) % (Math.PI * 2),
-      alpha: 0.4 + ((i * 11) % 60) / 100,
+      speed: 95 + ((i * 41) % 165),
+      size: 1.3 + ((i * 17) % 18) / 10,
+      color: SPARK_COLORS[i % SPARK_COLORS.length],
+      driftPhase: (i * 1.13) % (Math.PI * 2),
+      startAtMs: i % 2 === 0 ? 930 : 1320,
+      alpha: 0.55 + ((i * 13) % 45) / 100,
     });
   }
-  return list;
-}
-
-function spectrumColorForFraction(frac: number): string {
-  // Smooth blend across Cyan (#06B6D4) -> Violet (#7C3AED) -> Magenta (#EC4899) -> Cyan
-  const phase = (frac % 1 + 1) % 1;
-  if (phase < 0.333) {
-    const k = phase / 0.333;
-    const r = Math.round(6 + (124 - 6) * k);
-    const g = Math.round(182 + (58 - 182) * k);
-    const b = Math.round(212 + (237 - 212) * k);
-    return `rgb(${r}, ${g}, ${b})`;
-  }
-  if (phase < 0.666) {
-    const k = (phase - 0.333) / 0.333;
-    const r = Math.round(124 + (236 - 124) * k);
-    const g = Math.round(58 + (72 - 58) * k);
-    const b = Math.round(237 + (153 - 237) * k);
-    return `rgb(${r}, ${g}, ${b})`;
-  }
-  const k = (phase - 0.666) / 0.334;
-  const r = Math.round(236 + (6 - 236) * k);
-  const g = Math.round(72 + (182 - 72) * k);
-  const b = Math.round(153 + (212 - 153) * k);
-  return `rgb(${r}, ${g}, ${b})`;
+  return sparks;
 }
 
 export function AuralisIntroSplash() {
@@ -84,27 +103,26 @@ export function AuralisIntroSplash() {
   const emblemRef = useRef<HTMLDivElement | null>(null);
   const specRingRef = useRef<HTMLDivElement | null>(null);
   const wordmarkRef = useRef<HTMLDivElement | null>(null);
-  const shimmerTextRef = useRef<HTMLSpanElement | null>(null);
-  const microRef = useRef<HTMLDivElement | null>(null);
+  const shimmerSpanRef = useRef<HTMLSpanElement | null>(null);
+  const subRowRef = useRef<HTMLDivElement | null>(null);
   const eqBarsRef = useRef<HTMLDivElement | null>(null);
   const skipHintRef = useRef<HTMLDivElement | null>(null);
 
-  const skipRequestedAtRef = useRef<number | null>(null);
+  const elapsedRef = useRef<number>(0);
+  const skipActiveRef = useRef<boolean>(false);
   const prevReplayTokenRef = useRef<number>(introReplayToken);
 
-  const requestSkip = useCallback(() => {
-    if (typeof performance === 'undefined') return;
-    if (skipRequestedAtRef.current === null) {
-      skipRequestedAtRef.current = performance.now();
-    }
+  const handleUserSkip = useCallback(() => {
+    if (elapsedRef.current < SKIP_LOCKOUT_MS) return;
+    skipActiveRef.current = true;
   }, []);
 
-  // Re-open splash when user clicks Replay Intro
   useEffect(() => {
     if (introReplayToken !== prevReplayTokenRef.current) {
       prevReplayTokenRef.current = introReplayToken;
       if (introReplayToken > 0) {
-        skipRequestedAtRef.current = null;
+        elapsedRef.current = 0;
+        skipActiveRef.current = false;
         setDismissed(false);
       }
     }
@@ -113,12 +131,11 @@ export function AuralisIntroSplash() {
   useEffect(() => {
     if (typeof window === 'undefined' || dismissed) return;
 
-    // Respect persisted preference on fresh open (bypass if explicitly replaying)
     if (introReplayToken === 0) {
       try {
-        const storedFlag = window.localStorage.getItem(INTRO_ENABLED_KEY);
-        const storeFlag = useDashboardStore.getState().introEnabled;
-        if (storedFlag === '0' || !storeFlag) {
+        const flag = window.localStorage.getItem(INTRO_ENABLED_KEY);
+        const storeEnabled = useDashboardStore.getState().introEnabled;
+        if (flag === '0' || !storeEnabled) {
           setDismissed(true);
           return;
         }
@@ -127,81 +144,20 @@ export function AuralisIntroSplash() {
       }
     }
 
-    // Lock body scrolling strictly while intro is active
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const startTime = performance.now();
-    let rafId = 0;
-
-    // Keyboard skip shortcut (Escape / Space)
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === ' ' || e.code === 'Space') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        requestSkip();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-
-    if (reducedMotion) {
-      // Sleek 700ms reduced-motion emblem + wordmark crossfade
-      const tickReduced = (now: number) => {
-        const t = now - startTime;
-        const skipAt = skipRequestedAtRef.current;
-
-        if (skipAt !== null) {
-          const skipP = clamp01((now - skipAt) / 220);
-          if (rootRef.current) rootRef.current.style.opacity = String(1 - skipP);
-          if (skipP >= 1) {
-            setDismissed(true);
-            return;
-          }
-          rafId = window.requestAnimationFrame(tickReduced);
-          return;
-        }
-
-        const inP = easeOutCubic(clamp01(t / 240));
-        const outP = t > 700 ? easeOutQuart(clamp01((t - 700) / 300)) : 0;
-
-        if (emblemRef.current) emblemRef.current.style.opacity = String(inP);
-        if (wordmarkRef.current) {
-          wordmarkRef.current.style.opacity = String(inP);
-          wordmarkRef.current.style.filter = 'blur(0px)';
-          wordmarkRef.current.style.letterSpacing = '0.24em';
-          wordmarkRef.current.style.transform = 'translate3d(0, 0, 0)';
-        }
-        if (microRef.current) microRef.current.style.opacity = String(inP);
-        if (rootRef.current) rootRef.current.style.opacity = String(1 - outP);
-
-        if (t >= 1020) {
-          setDismissed(true);
-          return;
-        }
-        rafId = window.requestAnimationFrame(tickReduced);
-      };
-
-      rafId = window.requestAnimationFrame(tickReduced);
-      return () => {
-        window.cancelAnimationFrame(rafId);
-        window.removeEventListener('keydown', onKeyDown, true);
-        document.body.style.overflow = prevOverflow;
-      };
-    }
-
-    // Full 3.0s kinetic animation setup
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
-    const particles = createParticles();
+    const sparks = createSparks();
 
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const resizeCanvas = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
+      width = Math.max(1, window.innerWidth);
+      height = Math.max(1, window.innerHeight);
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (canvas && ctx) {
         canvas.width = Math.round(width * dpr);
@@ -214,197 +170,255 @@ export function AuralisIntroSplash() {
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
-    const tick = (now: number) => {
-      const t = now - startTime;
-      const skipAt = skipRequestedAtRef.current;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (elapsedRef.current < SKIP_LOCKOUT_MS) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        skipActiveRef.current = true;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
 
-      // ── Exit Fade (Auto curtain 2350ms–3000ms or Fast 260ms Skip) ─────────
-      let curtainProgress = 0;
-      if (skipAt !== null) {
-        curtainProgress = easeOutQuart(clamp01((now - skipAt) / 260));
-        if (now - skipAt >= 265) {
+    let rafId = 0;
+    let warmupTicks = 0;
+    let lastTime = 0;
+    let elapsedMs = 0;
+    let skipFadeElapsed = 0;
+    elapsedRef.current = 0;
+    skipActiveRef.current = false;
+
+    const tick = (now: number) => {
+      // Guard canvas dimensions if zero on early layout tick
+      if (canvas && (canvas.width === 0 || canvas.height === 0 || width === 0 || height === 0)) {
+        resizeCanvas();
+      }
+
+      // Wait 2 consecutive rAF ticks after mount so pitch-black overlay is painted cleanly first
+      if (warmupTicks < 2) {
+        warmupTicks += 1;
+        lastTime = now;
+        if (ctx) {
+          ctx.clearRect(0, 0, width, height);
+        }
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
+      const rawDelta = Math.max(0, now - lastTime);
+      lastTime = now;
+      const dt = Math.min(rawDelta, 33.3);
+
+      elapsedMs += dt;
+      elapsedRef.current = elapsedMs;
+
+      // Handle fast 300ms user skip fade-out vs Stage 4 (2650ms - 3200ms) curtain fade
+      let exitProgress = 0;
+      if (skipActiveRef.current) {
+        skipFadeElapsed += dt;
+        exitProgress = cubicBezierExit(skipFadeElapsed / SKIP_FADE_MS);
+        if (skipFadeElapsed >= SKIP_FADE_MS) {
           setDismissed(true);
           return;
         }
-      } else if (t >= 2350) {
-        curtainProgress = easeOutQuart(clamp01((t - 2350) / 650));
+      } else if (elapsedMs >= 2650) {
+        exitProgress = cubicBezierExit((elapsedMs - 2650) / 550);
       }
 
-      if (t >= TOTAL_DURATION_MS && skipAt === null) {
+      if (elapsedMs >= TOTAL_DURATION_MS && !skipActiveRef.current) {
         setDismissed(true);
         return;
       }
 
+      // Root & Stage opacity + scale (NO blur filters)
       if (rootRef.current) {
-        rootRef.current.style.opacity = String(Math.max(0, 1 - curtainProgress));
+        rootRef.current.style.opacity = String(Math.max(0, 1 - exitProgress));
       }
       if (stageRef.current) {
-        const scaleVal = 1 + curtainProgress * 0.08;
-        stageRef.current.style.transform = `scale3d(${scaleVal}, ${scaleVal}, 1)`;
-        stageRef.current.style.filter =
-          curtainProgress > 0.01 ? `blur(${(curtainProgress * 7).toFixed(2)}px)` : 'none';
+        const s = 1 + exitProgress * 0.06;
+        stageRef.current.style.transform = `scale3d(${s.toFixed(4)}, ${s.toFixed(4)}, 1)`;
       }
 
-      // ── Bass Impulse Curve (~900ms trigger) ────────────────────────────────
-      const bassElapsed = t - 900;
-      const bassImpulse =
-        bassElapsed >= 0
-          ? Math.exp(-(bassElapsed / 1000) * 3.8) * (1 - Math.exp(-bassElapsed / 42))
-          : 0;
+      // Bass impulses (~950ms and ~1350ms)
+      const hit1 = bassHitCurve(elapsedMs, 950);
+      const hit2 = bassHitCurve(elapsedMs, 1350);
+      const combinedBass = Math.min(1.25, hit1 * 1.05 + hit2 * 1.12);
 
-      // ── 1. Emblem & Rotating Specular Ring (620ms+) ────────────────────────
-      const emblemIn = easeOutCubic(clamp01((t - 580) / 340));
+      // Stage 3 disc upward glide (1750ms - 2350ms)
+      const glideProgress =
+        elapsedMs >= 1750 ? easeInOutCubic((elapsedMs - 1750) / 600) : 0;
+      const maxGlideUp = Math.min(68, Math.max(40, height * 0.08));
+      const currentGlideY = -glideProgress * maxGlideUp;
+
+      // ── DOM Synchronized Layers ───────────────────────────────────────────
+      // Disc Emblem (fades in smoothly during 680ms - 920ms morph)
+      const emblemFadeIn = easeOutCubic((elapsedMs - 660) / 260);
       if (emblemRef.current) {
-        const pulseScale = 0.88 + emblemIn * 0.12 + bassImpulse * 0.1;
-        emblemRef.current.style.opacity = String(emblemIn);
-        emblemRef.current.style.transform = `translate3d(-50%, -50%, 0) scale(${pulseScale.toFixed(4)})`;
+        const discScale = 0.82 + emblemFadeIn * 0.18 + combinedBass * 0.09;
+        emblemRef.current.style.opacity = String(emblemFadeIn);
+        emblemRef.current.style.transform = `translate3d(-50%, calc(-50% + ${currentGlideY.toFixed(
+          2,
+        )}px), 0) scale(${discScale.toFixed(4)})`;
       }
       if (specRingRef.current) {
-        specRingRef.current.style.transform = `rotate(${(t * 0.11) % 360}deg)`;
+        specRingRef.current.style.transform = `rotate(${((elapsedMs * 0.12) % 360).toFixed(2)}deg)`;
       }
 
-      // ── 2. Kinetic Wordmark & Shimmer (1550ms–2350ms) ──────────────────────
-      const wordP = easeOutQuart(clamp01((t - 1550) / 580));
+      // Stage 3 Wordmark Reveal (1750ms - 2650ms) — Crisp geometric slide, zero blur
+      const wordP = easeOutCubic((elapsedMs - 1800) / 620);
       if (wordmarkRef.current) {
-        const tracking = 0.55 - (0.55 - 0.24) * wordP;
-        const blurPx = (1 - wordP) * 10;
-        const yOffset = (1 - wordP) * 12;
+        const tracking = 0.48 - (0.48 - 0.22) * wordP;
+        const slideY = (1 - wordP) * 14;
         wordmarkRef.current.style.opacity = String(wordP);
         wordmarkRef.current.style.letterSpacing = `${tracking.toFixed(3)}em`;
-        wordmarkRef.current.style.filter = `blur(${blurPx.toFixed(2)}px)`;
-        wordmarkRef.current.style.transform = `translate3d(0, ${yOffset.toFixed(2)}px, 0)`;
+        wordmarkRef.current.style.transform = `translate3d(0, ${slideY.toFixed(2)}px, 0)`;
       }
-      if (shimmerTextRef.current) {
-        const shimP = clamp01((t - 1750) / 600);
-        const bgPos = 120 - shimP * 160;
-        shimmerTextRef.current.style.backgroundPosition = `${bgPos.toFixed(1)}% 50%`;
+      if (shimmerSpanRef.current) {
+        const shimP = clamp01((elapsedMs - 2000) / 600);
+        const bgX = 125 - shimP * 165;
+        shimmerSpanRef.current.style.backgroundPosition = `${bgX.toFixed(1)}% 50%`;
       }
 
-      // Micro label & 5 tiny dancing mini-equalizer bars (1720ms+)
-      const microP = easeOutCubic(clamp01((t - 1720) / 380));
-      if (microRef.current) {
-        microRef.current.style.opacity = String(microP);
-        microRef.current.style.transform = `translate3d(0, ${((1 - microP) * 6).toFixed(2)}px, 0)`;
+      // 7 live dancing mini-equalizer bars & STREAM WITHOUT LIMITS (1950ms+)
+      const subP = easeOutCubic((elapsedMs - 1950) / 420);
+      if (subRowRef.current) {
+        subRowRef.current.style.opacity = String(subP);
+        subRowRef.current.style.transform = `translate3d(0, ${((1 - subP) * 8).toFixed(2)}px, 0)`;
       }
-      if (eqBarsRef.current && microP > 0.02) {
+      if (eqBarsRef.current && subP > 0.02) {
         const children = eqBarsRef.current.children;
         for (let i = 0; i < children.length; i += 1) {
-          const el = children[i] as HTMLElement;
-          const h = 0.35 + 0.65 * Math.abs(Math.sin(t * 0.0085 + i * 1.15));
-          el.style.transform = `scaleY(${h.toFixed(3)})`;
+          const barEl = children[i] as HTMLElement;
+          const v = 0.28 + 0.72 * Math.abs(Math.sin(elapsedMs * 0.0095 + i * 0.92));
+          barEl.style.transform = `scaleY(${v.toFixed(3)})`;
         }
       }
 
-      // Whisper-quiet skip hint after 800ms
+      // Subtle skip hint visible after 600ms lockout
       if (skipHintRef.current) {
-        const hintP = easeOutCubic(clamp01((t - 800) / 350));
+        const hintP = easeOutCubic((elapsedMs - SKIP_LOCKOUT_MS) / 300);
         skipHintRef.current.style.opacity = String(hintP * 0.35);
       }
 
-      // ── 3. High-DPI Canvas Scene ───────────────────────────────────────────
+      // ── High-DPI Canvas Scene ─────────────────────────────────────────────
       if (ctx) {
         ctx.clearRect(0, 0, width, height);
 
         const cx = width * 0.5;
-        const cy = height * 0.43;
-        const baseRadius = Math.max(52, Math.min(104, Math.min(width, height) * 0.145));
+        const cy = height * 0.5 + currentGlideY;
+        const discRadius = Math.max(48, Math.min(82, Math.min(width, height) * 0.125));
 
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
 
-        // Phase 1 (0ms - 650ms -> 920ms morph): 3 Layered Multi-Harmonic Sine Waves
-        const waveFadeIn = easeInOutSine(clamp01(t / 480));
-        const waveFadeOut = t > 620 ? 1 - easeInOutSine(clamp01((t - 620) / 320)) : 1;
-        const waveMasterAlpha = waveFadeIn * waveFadeOut;
+        // Stage 1 (0ms - 750ms -> 900ms morph): 3 Luminous Multi-Harmonic Soundwaves
+        const waveIn = easeOutCubic(elapsedMs / 320);
+        const waveCollapse =
+          elapsedMs >= 650 ? easeInOutCubic((elapsedMs - 650) / 260) : 0;
+        const waveAlpha = waveIn * (1 - waveCollapse);
 
-        if (waveMasterAlpha > 0.01) {
-          const sweepExtent = easeOutCubic(clamp01(t / 580));
-          const halfSpan = (width * 0.52) * sweepExtent;
-          const waveSpecs = [
-            { color: 'rgba(6, 182, 212, ', amp: 34, freq: 0.014, speed: 0.009, lw: 2.4 },
-            { color: 'rgba(124, 58, 237, ', amp: 28, freq: 0.019, speed: -0.007, lw: 2.0 },
-            { color: 'rgba(236, 72, 153, ', amp: 20, freq: 0.025, speed: 0.012, lw: 1.5 },
+        if (waveAlpha > 0.01) {
+          const sweepExtent = easeOutCubic(elapsedMs / 540);
+          // Smoothly pull waves inward toward central disc radius as collapse progresses
+          const halfWidth =
+            (width * 0.52 * sweepExtent) * (1 - waveCollapse * 0.82) +
+            discRadius * waveCollapse * 0.5;
+
+          const waves = [
+            { color: '#22D3EE', amp: 34, freq1: 5.5, freq2: 12, speed: 0.0085, lw: 2.4 },
+            { color: '#8B5CF6', amp: 27, freq1: 7.2, freq2: 15, speed: -0.007, lw: 2.0 },
+            { color: '#F43F5E', amp: 21, freq1: 9.0, freq2: 19, speed: 0.011, lw: 1.6 },
           ];
 
-          for (const w of waveSpecs) {
+          for (const w of waves) {
             ctx.beginPath();
-            ctx.strokeStyle = `${w.color}${(waveMasterAlpha * 0.85).toFixed(3)})`;
+            ctx.strokeStyle = w.color;
+            ctx.globalAlpha = clamp01(waveAlpha * 0.9);
             ctx.lineWidth = w.lw;
-            ctx.shadowColor = `${w.color}0.9)`;
-            ctx.shadowBlur = 16;
+            ctx.shadowColor = w.color;
+            ctx.shadowBlur = 14;
 
             const steps = 96;
             for (let i = 0; i <= steps; i += 1) {
-              const norm = (i / steps) * 2 - 1; // -1..1
-              const x = cx + norm * halfSpan;
-              const env = Math.cos(norm * Math.PI * 0.5);
+              const norm = (i / steps) * 2 - 1;
+              const x = cx + norm * halfWidth;
+              const edgeEnvelope = Math.cos(norm * Math.PI * 0.5);
               const harmonic =
-                Math.sin(norm * 6.5 + t * w.speed) * 0.65 +
-                Math.sin(norm * 13.0 - t * w.speed * 1.4) * 0.35;
-              const y = cy + harmonic * w.amp * env * waveFadeIn;
+                Math.sin(norm * w.freq1 + elapsedMs * w.speed) * 0.65 +
+                Math.sin(norm * w.freq2 - elapsedMs * w.speed * 1.35) * 0.35;
+              const y = cy + harmonic * w.amp * edgeEnvelope * waveIn * (1 - waveCollapse * 0.65);
               if (i === 0) ctx.moveTo(x, y);
               else ctx.lineTo(x, y);
             }
             ctx.stroke();
           }
           ctx.shadowBlur = 0;
+          ctx.globalAlpha = 1;
         }
 
-        // Phase 1 Concentric Acoustic Shockwave Rings (120ms & 340ms)
-        const ignitionRings = [
-          { start: 120, dur: 640, maxR: baseRadius * 2.5, color: '6, 182, 212' },
-          { start: 340, dur: 680, maxR: baseRadius * 3.0, color: '124, 58, 237' },
+        // Stage 1 Acoustic Rings (120ms & 360ms)
+        const stage1Rings = [
+          { start: 120, dur: 640, maxR: discRadius * 2.9, color: '34, 211, 238' },
+          { start: 360, dur: 680, maxR: discRadius * 3.4, color: '139, 92, 246' },
         ];
-        for (const ring of ignitionRings) {
-          if (t >= ring.start && t <= ring.start + ring.dur) {
-            const p = easeOutQuart((t - ring.start) / ring.dur);
-            const r = 10 + p * ring.maxR;
-            const alpha = (1 - p) * 0.55;
+        for (const rSpec of stage1Rings) {
+          if (elapsedMs >= rSpec.start && elapsedMs <= rSpec.start + rSpec.dur) {
+            const p = easeOutExpo((elapsedMs - rSpec.start) / rSpec.dur);
+            const r = 8 + p * rSpec.maxR;
+            const alpha = (1 - p) * 0.65;
             ctx.beginPath();
             ctx.arc(cx, cy, r, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(${ring.color}, ${alpha.toFixed(3)})`;
-            ctx.lineWidth = 1.6 * (1 - p * 0.5);
+            ctx.strokeStyle = `rgba(${rSpec.color}, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = 1.6 * (1 - p * 0.4);
             ctx.stroke();
           }
         }
 
-        // Phase 2 Bass Drop Shockwave Ring (900ms)
-        if (t >= 900 && t <= 1720) {
-          const p = easeOutQuart((t - 900) / 820);
-          const r = baseRadius * 0.92 + p * baseRadius * 3.4;
-          const alpha = (1 - p) * 0.72;
-          ctx.beginPath();
-          ctx.arc(cx, cy, r, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(236, 72, 153, ${alpha.toFixed(3)})`;
-          ctx.lineWidth = 2.4 * (1 - p * 0.6);
-          ctx.shadowColor = 'rgba(236, 72, 153, 0.75)';
-          ctx.shadowBlur = 18;
-          ctx.stroke();
-          ctx.shadowBlur = 0;
+        // Stage 2 Bass Hit Shockwaves (~950ms & ~1350ms)
+        const bassRings = [
+          { start: 950, dur: 760, maxR: discRadius * 3.8, color: '244, 63, 94' },
+          { start: 1350, dur: 760, maxR: discRadius * 4.2, color: '34, 211, 238' },
+        ];
+        for (const br of bassRings) {
+          if (elapsedMs >= br.start && elapsedMs <= br.start + br.dur) {
+            const p = easeOutExpo((elapsedMs - br.start) / br.dur);
+            const r = discRadius + p * br.maxR;
+            const alpha = (1 - p) * 0.78;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(${br.color}, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = 2.2 * (1 - p * 0.55);
+            ctx.shadowColor = `rgba(${br.color}, 0.85)`;
+            ctx.shadowBlur = 14;
+            ctx.stroke();
+          }
         }
+        ctx.shadowBlur = 0;
 
-        // Phase 2 (600ms+): Circular 64-Bar Radial Frequency Equaliser
-        if (t >= 560) {
-          const barIntro = easeOutCubic(clamp01((t - 560) / 340));
-          const innerR = baseRadius + 8 + bassImpulse * 6;
-          const maxBarLen = Math.min(72, baseRadius * 0.85);
-          const rotation = t * 0.00028;
+        // Stage 2 -> 4 (700ms+): 64 Razor-Sharp Radial Equaliser Bars
+        if (elapsedMs >= 680) {
+          const barIntro = easeOutCubic((elapsedMs - 680) / 260);
+          const innerR = discRadius + 7 + combinedBass * 5;
+          const maxLen = Math.min(68, discRadius * 0.88);
+          const rot = elapsedMs * 0.00032;
 
           ctx.lineCap = 'round';
-          const barWidth = Math.max(2, Math.min(3.4, (baseRadius * 2 * Math.PI) / (BAR_COUNT * 2.4)));
+          const barWidth = Math.max(
+            2,
+            Math.min(3.2, (discRadius * 2 * Math.PI) / (BAR_COUNT * 2.35)),
+          );
 
           for (let i = 0; i < BAR_COUNT; i += 1) {
             const frac = i / BAR_COUNT;
-            const theta = frac * Math.PI * 2 - Math.PI / 2 + rotation;
+            const theta = frac * Math.PI * 2 - Math.PI / 2 + rot;
 
-            // Organic symmetric + harmonic FFT curve
-            const hWave =
-              0.42 * Math.abs(Math.sin(frac * Math.PI * 6 + t * 0.0055)) +
-              0.33 * Math.abs(Math.cos(frac * Math.PI * 10 - t * 0.0072)) +
-              0.25 * Math.abs(Math.sin(frac * Math.PI * 16 + t * 0.009));
+            const hHarmonic =
+              0.45 * Math.abs(Math.sin(frac * Math.PI * 6 + elapsedMs * 0.0062)) +
+              0.32 * Math.abs(Math.cos(frac * Math.PI * 10 - elapsedMs * 0.0078)) +
+              0.23 * Math.abs(Math.sin(frac * Math.PI * 16 + elapsedMs * 0.01));
 
-            const energy = 0.16 + hWave * (0.28 + bassImpulse * 1.95);
-            const len = Math.max(4, maxBarLen * energy * barIntro);
+            const energy = 0.14 + hHarmonic * (0.3 + combinedBass * 1.65);
+            const len = Math.max(3.5, maxLen * energy * barIntro);
 
             const x1 = cx + Math.cos(theta) * innerR;
             const y1 = cy + Math.sin(theta) * innerR;
@@ -414,30 +428,33 @@ export function AuralisIntroSplash() {
             ctx.beginPath();
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
-            ctx.strokeStyle = spectrumColorForFraction(frac + t * 0.00018);
-            ctx.globalAlpha = clamp01(barIntro * (0.65 + bassImpulse * 0.35));
+            ctx.strokeStyle = barSpectrumColor(frac + elapsedMs * 0.00022);
+            ctx.globalAlpha = clamp01(barIntro * (0.72 + combinedBass * 0.25));
             ctx.lineWidth = barWidth;
             ctx.stroke();
           }
           ctx.globalAlpha = 1;
         }
 
-        // Phase 2 (~860ms+): Luminous Radial Audio Dust Particles
-        if (t >= 860) {
-          const pElapsed = (t - 860) / 1000;
-          const pFade = clamp01(pElapsed / 0.25) * (1 - clamp01((t - 2300) / 600));
-          for (const p of particles) {
-            const dist = baseRadius * 0.95 + pElapsed * p.speed * (1 + bassImpulse * 0.55);
-            const wobble = Math.sin(pElapsed * 3.5 + p.phase) * 5;
-            const px = cx + Math.cos(p.angle) * dist + Math.cos(p.angle + 1.57) * wobble;
-            const py = cy + Math.sin(p.angle) * dist + Math.sin(p.angle + 1.57) * wobble;
+        // Stage 2 (~930ms+): ~50 Bright Radial Neon Sparks
+        if (elapsedMs >= 930) {
+          for (const sp of sparks) {
+            if (elapsedMs < sp.startAtMs) continue;
+            const spSec = (elapsedMs - sp.startAtMs) / 1000;
+            const fade = clamp01(spSec / 0.16) * (1 - clamp01((elapsedMs - 2450) / 550));
+            if (fade <= 0.01) continue;
+
+            const dist = discRadius * 0.96 + spSec * sp.speed * (1 + combinedBass * 0.45);
+            const curveDrift = Math.sin(spSec * 4.0 + sp.driftPhase) * 6;
+            const px = cx + Math.cos(sp.angle) * dist + Math.cos(sp.angle + 1.57) * curveDrift;
+            const py = cy + Math.sin(sp.angle) * dist + Math.sin(sp.angle + 1.57) * curveDrift;
 
             ctx.beginPath();
-            ctx.arc(px, py, p.size, 0, Math.PI * 2);
-            ctx.fillStyle = p.color;
-            ctx.globalAlpha = clamp01(p.alpha * pFade);
-            ctx.shadowColor = p.color;
-            ctx.shadowBlur = 10;
+            ctx.arc(px, py, sp.size, 0, Math.PI * 2);
+            ctx.fillStyle = sp.color;
+            ctx.globalAlpha = clamp01(sp.alpha * fade);
+            ctx.shadowColor = sp.color;
+            ctx.shadowBlur = 9;
             ctx.fill();
           }
           ctx.globalAlpha = 1;
@@ -458,129 +475,103 @@ export function AuralisIntroSplash() {
       window.removeEventListener('keydown', onKeyDown, true);
       document.body.style.overflow = prevOverflow;
     };
-  }, [dismissed, introReplayToken, requestSkip]);
+  }, [dismissed, introReplayToken]);
 
   if (dismissed) return null;
 
   return (
     <div
       ref={rootRef}
-      onClick={requestSkip}
+      onClick={handleUserSkip}
       role="presentation"
-      aria-label="Auralis splash animation"
-      className="fixed inset-0 z-[9999] cursor-pointer overflow-hidden select-none bg-[#04050A]"
+      aria-label="Auralis intro animation"
+      className="fixed inset-0 z-[9999] cursor-pointer overflow-hidden select-none bg-[#030408]"
     >
-      {/* Breathing Cinema Aurora Backdrop */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div
-          className="absolute left-1/2 top-[43%] h-[62vmin] w-[62vmin] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-30 blur-[110px]"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(124,58,237,0.75) 0%, rgba(6,182,212,0.35) 50%, transparent 78%)',
-          }}
-        />
-        <div
-          className="absolute left-[38%] top-[36%] h-[42vmin] w-[42vmin] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-22 blur-[95px]"
-          style={{ backgroundColor: '#06B6D4' }}
-        />
-        <div
-          className="absolute left-[62%] top-[50%] h-[40vmin] w-[40vmin] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-20 blur-[95px]"
-          style={{ backgroundColor: '#EC4899' }}
-        />
-      </div>
-
-      {/* Ultra-Fine Hardware Film Grain Texture */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-[0.04] mix-blend-overlay"
-        style={{
-          backgroundImage:
-            "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")",
-        }}
-      />
-
-      {/* Scaled Stage (Canvas + Glassmorphic Emblem + Kinetic Wordmark) */}
-      <div
-        ref={stageRef}
-        className="relative h-full w-full will-change-transform"
-      >
+      <div ref={stageRef} className="relative h-full w-full will-change-transform">
         <canvas ref={canvasRef} className="pointer-events-none block h-full w-full" />
 
-        {/* Central Glassmorphic Vinyl / Sound-Wave Emblem */}
+        {/* Central Vinyl / Sound-Disc Emblem (synced pixel-for-pixel to canvas center & upward glide) */}
         <div
           ref={emblemRef}
           style={{
             opacity: 0,
             left: '50%',
-            top: '43%',
+            top: '50%',
             transform: 'translate3d(-50%, -50%, 0)',
           }}
-          className="pointer-events-none absolute flex items-center justify-center rounded-full border border-white/15 bg-white/[0.04] shadow-[0_0_55px_rgba(124,58,237,0.35)] backdrop-blur-md"
+          className="pointer-events-none absolute flex items-center justify-center rounded-full border border-white/20 bg-[#090B14] shadow-[0_0_48px_rgba(139,92,246,0.38)]"
         >
-          <div className="relative flex h-[clamp(86px,22vmin,148px)] w-[clamp(86px,22vmin,148px)] items-center justify-center rounded-full">
-            {/* Rotating Specular Vinyl Highlight */}
+          <div className="relative flex h-[clamp(96px,25vmin,164px)] w-[clamp(96px,25vmin,164px)] items-center justify-center rounded-full">
+            {/* Rotating Specular Metallic Vinyl Sheen */}
             <div
               ref={specRingRef}
               className="absolute inset-0 rounded-full"
               style={{
                 background:
-                  'conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.28) 38deg, transparent 84deg, rgba(6,182,212,0.26) 190deg, transparent 250deg)',
+                  'conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.42) 32deg, transparent 74deg, rgba(34,211,238,0.38) 185deg, transparent 235deg, rgba(244,63,94,0.32) 300deg, transparent 345deg)',
                 WebkitMask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px))',
-                mask: 'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px))',
+                  'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
+                mask: 'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
               }}
             />
 
-            {/* Subtle Vinyl Disc Micro-Grooves */}
+            {/* Crisp Vinyl Metallic Grooves */}
             <div
-              className="absolute inset-[10%] rounded-full border border-white/[0.07]"
               aria-hidden="true"
+              className="absolute inset-[10%] rounded-full border border-white/[0.1]"
             />
             <div
-              className="absolute inset-[22%] rounded-full border border-white/[0.06]"
               aria-hidden="true"
+              className="absolute inset-[19%] rounded-full border border-white/[0.07]"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-[28%] rounded-full border border-white/[0.05]"
             />
 
-            {/* Crisp Central Auralis Soundwave Emblem */}
-            <svg
-              viewBox="0 0 64 64"
-              className="relative z-10 h-[52%] w-[52%] drop-shadow-[0_0_16px_rgba(6,182,212,0.55)]"
-              aria-hidden="true"
-            >
-              <defs>
-                <linearGradient id="auralisIntroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#06B6D4" />
-                  <stop offset="52%" stopColor="#7C3AED" />
-                  <stop offset="100%" stopColor="#EC4899" />
-                </linearGradient>
-              </defs>
-              <rect x="8" y="25" width="5.5" height="14" rx="2.75" fill="url(#auralisIntroGrad)" />
-              <rect x="18" y="16" width="5.5" height="32" rx="2.75" fill="url(#auralisIntroGrad)" />
-              <rect x="29" y="10" width="6" height="44" rx="3" fill="url(#auralisIntroGrad)" />
-              <rect x="40" y="18" width="5.5" height="28" rx="2.75" fill="url(#auralisIntroGrad)" />
-              <rect x="50" y="25" width="5.5" height="14" rx="2.75" fill="url(#auralisIntroGrad)" />
-            </svg>
+            {/* Central Neon Emblem Badge + Waveform / Play Glyph */}
+            <div className="relative z-10 flex h-[44%] w-[44%] items-center justify-center rounded-full border border-white/15 bg-gradient-to-br from-[#121629] to-[#080A12] shadow-inner">
+              <svg viewBox="0 0 64 64" className="h-[68%] w-[68%]" aria-hidden="true">
+                <defs>
+                  <linearGradient id="auralisDiscGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#22D3EE" />
+                    <stop offset="52%" stopColor="#8B5CF6" />
+                    <stop offset="100%" stopColor="#F43F5E" />
+                  </linearGradient>
+                </defs>
+                {/* Crisp harmonic waveform + centered kinetic play core */}
+                <rect x="8" y="25" width="4.5" height="14" rx="2.25" fill="url(#auralisDiscGrad)" />
+                <rect x="16" y="17" width="4.5" height="30" rx="2.25" fill="url(#auralisDiscGrad)" />
+                <path
+                  d="M27.5 19.5C27.5 17.9 29.3 17 30.6 17.9L44.2 27.6C45.3 28.4 45.3 30 44.2 30.8L30.6 40.5C29.3 41.4 27.5 40.5 27.5 38.9V19.5Z"
+                  transform="translate(-1 2.8)"
+                  fill="url(#auralisDiscGrad)"
+                />
+                <rect x="48.5" y="18" width="4.5" height="28" rx="2.25" fill="url(#auralisDiscGrad)" />
+                <rect x="56.5" y="25" width="4.5" height="14" rx="2.25" fill="url(#auralisDiscGrad)" />
+              </svg>
+            </div>
           </div>
         </div>
 
-        {/* Kinetic Wordmark & Live Frequency Micro-Label */}
+        {/* Stage 3 Typography Block Below Glided Disc */}
         <div
           className="pointer-events-none absolute inset-x-0 flex flex-col items-center px-4 text-center"
-          style={{ top: 'calc(43% + clamp(72px, 16vmin, 128px))' }}
+          style={{ top: 'calc(50% + clamp(54px, 11vmin, 92px))' }}
         >
           <div
             ref={wordmarkRef}
-            style={{ opacity: 0, letterSpacing: '0.55em', filter: 'blur(10px)' }}
-            className="text-[clamp(1.65rem,4.8vw,2.85rem)] font-black uppercase leading-none text-white"
+            style={{ opacity: 0, letterSpacing: '0.48em' }}
+            className="text-[clamp(1.75rem,5vw,3rem)] font-black uppercase leading-none text-white"
           >
             <span
-              ref={shimmerTextRef}
+              ref={shimmerSpanRef}
               className="inline-block bg-clip-text text-transparent"
               style={{
                 backgroundImage:
-                  'linear-gradient(110deg, #E2E8F0 15%, #FFFFFF 38%, #67E8F9 48%, #FFFFFF 58%, #CBD5E1 85%)',
-                backgroundSize: '240% 100%',
-                backgroundPosition: '120% 50%',
+                  'linear-gradient(112deg, #E2E8F0 16%, #FFFFFF 36%, #22D3EE 48%, #FFFFFF 60%, #CBD5E1 84%)',
+                backgroundSize: '250% 100%',
+                backgroundPosition: '125% 50%',
               }}
             >
               AURALIS
@@ -588,30 +579,35 @@ export function AuralisIntroSplash() {
           </div>
 
           <div
-            ref={microRef}
+            ref={subRowRef}
             style={{ opacity: 0 }}
-            className="mt-3.5 inline-flex items-center gap-3 text-[10px] font-semibold uppercase tracking-[0.28em] text-white/65 sm:text-[11px]"
+            className="mt-4 flex flex-col items-center gap-2.5"
           >
-            <div ref={eqBarsRef} className="inline-flex h-3 items-end gap-[2.5px]" aria-hidden="true">
-              {[0, 1, 2, 3, 4].map((idx) => (
+            {/* 7 Live Dancing Mini-Equaliser Bars */}
+            <div ref={eqBarsRef} className="flex h-3.5 items-end gap-[3px]" aria-hidden="true">
+              {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
                 <span
                   key={idx}
-                  className="block h-full w-[2.5px] origin-bottom rounded-full"
+                  className="block h-full w-[3px] origin-bottom rounded-full"
                   style={{
                     background:
-                      idx % 2 === 0
-                        ? 'linear-gradient(to top, #06B6D4, #7C3AED)'
-                        : 'linear-gradient(to top, #7C3AED, #EC4899)',
+                      idx < 2
+                        ? '#22D3EE'
+                        : idx < 5
+                          ? '#8B5CF6'
+                          : '#F43F5E',
                   }}
                 />
               ))}
             </div>
-            <span>PURE SOUND • LIVE FREQUENCY</span>
+            <span className="text-[10px] font-semibold uppercase tracking-[0.3em] text-white/70 sm:text-[11px]">
+              STREAM WITHOUT LIMITS
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Whisper-Quiet Skip Hint */}
+      {/* Whisper-Quiet Skip Hint (Appears after 600ms lockout) */}
       <div
         ref={skipHintRef}
         style={{ opacity: 0 }}
